@@ -73,11 +73,9 @@ intellijPlatform {
     }
     pluginConfiguration.ideaVersion.sinceBuild = "261"
     pluginConfiguration.changeNotes = """
-        <h2>New Features</h2>
+        <h2>Compatibility</h2>
         <ul>
-            <li>Set custom translation instructions for each file or conversation and retranslate with those instructions from the Honnyaku tool window.</li>
-            <li>Translate comments in files whose syntax is recognized by a TextMate bundle.</li>
-            <li>Remember the target language for each translation source and use the most recently selected language for sources without a saved preference.</li>
+            <li>Improved compatibility with future IntelliJ Platform releases by updating how the preferred language selector and the translation instructions badge are rendered.</li>
         </ul>
     """.trimIndent()
     nativeVariants {
