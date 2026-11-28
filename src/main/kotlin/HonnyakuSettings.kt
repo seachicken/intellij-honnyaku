@@ -13,6 +13,9 @@ import com.intellij.openapi.fileEditor.FileEditorManagerEvent
 import com.intellij.openapi.fileEditor.FileEditorManagerListener
 import com.intellij.openapi.project.Project
 import com.intellij.util.messages.Topic
+import java.net.URI
+import java.security.MessageDigest
+import java.util.HexFormat
 
 fun interface PreferredLanguageListener {
     fun preferredLanguageChanged()
@@ -47,6 +50,7 @@ class HonnyakuPreferences : PersistentStateComponent<HonnyakuPreferences.Setting
 class TranslationPreferences(
     private val global: HonnyakuPreferences.SettingsState,
     private val local: HonnyakuSettings.SettingsState,
+    private val sourceUri: () -> String? = { null },
 ) {
     var model: String
         get() = global.model
@@ -55,8 +59,18 @@ class TranslationPreferences(
         get() = global.preferredLanguage.takeIf { languageOption(it) != null } ?: "ja"
         set(value) { global.preferredLanguage = value }
     var targetLanguage: String
-        get() = local.targetLanguage.takeIf { it == "Auto" || it == "Preferred" || languageOption(it) != null } ?: "Auto"
-        set(value) { local.targetLanguage = value }
+        get() = targetLanguage(sourceUri())
+        set(value) {
+            val key = sourceUri()?.let(::translationSourceKey) ?: return
+            local.targetLanguages = if (value == "Auto") local.targetLanguages - key
+                else local.targetLanguages + (key to value)
+        }
+
+    internal fun targetLanguage(uri: String?): String =
+        uri?.let { local.targetLanguages[translationSourceKey(it)] }
+            ?.takeIf { it == "Preferred" || languageOption(it) != null } ?: "Auto"
+
+    internal fun hasSource(): Boolean = sourceUri() != null
 
 }
 
@@ -65,14 +79,32 @@ class TranslationPreferences(
 @State(name = "HonnyakuProjectPreferences", storages = [Storage(StoragePathMacros.WORKSPACE_FILE)])
 class HonnyakuSettings(private val project: Project) : PersistentStateComponent<HonnyakuSettings.SettingsState>, Disposable {
     data class SettingsState(
-        var targetLanguage: String = "Auto",
+        var targetLanguages: Map<String, String> = emptyMap(),
+        var translationInstructions: Map<String, String> = emptyMap(),
     )
     private var settingsState = SettingsState()
     override fun getState(): SettingsState = settingsState
-    override fun loadState(state: SettingsState) { settingsState = state }
+    override fun loadState(state: SettingsState) {
+        settingsState = state
+        viewModel.discardOutdatedInstructions(::matchesInstructions)
+    }
 
     val preferences: TranslationPreferences
-        get() = TranslationPreferences(service<HonnyakuPreferences>().state, settingsState)
+        get() = TranslationPreferences(service<HonnyakuPreferences>().state, settingsState, ::selectedFileUri)
+
+    internal fun instructions(uri: String): String =
+        settingsState.translationInstructions[translationSourceKey(uri)].orEmpty()
+
+    internal fun saveInstructions(uri: String, instructions: String) {
+        if (instructions(uri) == instructions) return
+        val key = translationSourceKey(uri)
+        settingsState.translationInstructions = if (instructions.isBlank()) settingsState.translationInstructions - key
+            else settingsState.translationInstructions + (key to instructions)
+        viewModel.clearTranslationCache(uri)
+    }
+
+    internal fun matchesInstructions(update: TranslationUpdate): Boolean =
+        update.instructionKey == instructionKey(instructions(update.uri))
 
     private val history = project.service<TranslationHistory>()
     val viewModel = HonnyakuViewModel(
@@ -95,6 +127,15 @@ class HonnyakuSettings(private val project: Project) : PersistentStateComponent<
         ?.takeIf { isTranslationFile(it.file) }?.uri
 
     override fun dispose() { viewModel.dispose() }
+}
+
+private fun translationSourceKey(uri: String): String {
+    val source = URI(uri).normalize()
+    return URI(source.scheme, source.authority, source.path, source.query, source.fragment).toASCIIString()
+}
+
+internal fun instructionKey(instructions: String): String? = instructions.takeIf { it.isNotEmpty() }?.let {
+    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(it.toByteArray()))
 }
 
 internal fun translationModelOptions(model: String): Map<String, String> =

@@ -55,7 +55,7 @@ class TranslationSourceTest : BasePlatformTestCase() {
             uri = "honnyaku-air:///codex/test.txt",
             snapshotVersion = 1,
         )
-        val preferences = TranslationPreferences(HonnyakuPreferences.SettingsState(), HonnyakuSettings.SettingsState())
+        val preferences = TranslationPreferences(HonnyakuPreferences.SettingsState(), HonnyakuSettings.SettingsState()) { response.uri }
         assertEquals("ja", preferences.previewLanguage(response))
         preferences.preferredLanguage = "fr"
         assertEquals("fr", preferences.previewLanguage(response))

@@ -47,6 +47,8 @@ class TranslationSessionController(private val project: Project) : Disposable {
     private val retries = TranslationRetryBudget<Attempt>()
     private class Request(val server: LspServer, val cancelled: () -> Unit = {})
     private var activeRequest: Request? = null
+    private data class InstructionRequest(val viewport: TranslationViewport, val stamp: Long)
+    private var pendingInstructionRequest: InstructionRequest? = null
     private var pendingCacheClear: (() -> Unit)? = null
     private var previewViewport: (() -> TranslationViewport?)? = null
     private val viewportTimer = translationViewportTimer { translateVisible() }
@@ -58,6 +60,7 @@ class TranslationSessionController(private val project: Project) : Disposable {
         onHide = {
             project.service<TranslationSources>().setActive(false)
             viewportTimer.stop()
+            pendingInstructionRequest = null
             cancelActiveRequest()
             val pending = pendingCacheClear
             pendingCacheClear = null
@@ -133,6 +136,29 @@ class TranslationSessionController(private val project: Project) : Disposable {
         Disposer.register(parent, Disposable { if (previewViewport === provider) previewViewport = null })
     }
 
+    internal fun applyInstructions(
+        uri: String,
+        instructions: String,
+        viewport: TranslationViewport?,
+        stamp: Long?,
+    ): Boolean {
+        val server = LspServerManager.getInstance(project).getServersForProvider(LanguageServerProvider::class.java)
+            .firstOrNull { it.state == LspServerState.Running }
+        if (instructions.isNotEmpty() &&
+            !supportsCapability(server?.initializeResult?.capabilities?.experimental, "honnyakuTranslationInstructions")) {
+            val message = if (server == null) "Try again when the translation server is ready."
+                else "Update the Honnyaku server to use translation instructions."
+            NotificationGroupManager.getInstance().getNotificationGroup("Honnyaku")
+                .createNotification("Translation instructions unavailable", message, NotificationType.WARNING).notify(project)
+            return false
+        }
+        project.service<HonnyakuSettings>().saveInstructions(uri, instructions)
+        pendingInstructionRequest = if (instructions.isNotEmpty() && viewport != null && stamp != null)
+            InstructionRequest(viewport, stamp) else null
+        queueVisibleTranslation(force = true)
+        return true
+    }
+
     private fun translateVisible() {
         if (project.isDisposed || !isVisible) return
         releaseStoppedRequest()
@@ -148,11 +174,20 @@ class TranslationSessionController(private val project: Project) : Disposable {
         val source = project.service<TranslationSources>().current ?: return
         val editor = source.editor
         val document = source.document
+        val instructions = project.service<HonnyakuSettings>().instructions(source.uri).takeIf { it.isNotEmpty() }
+        if (instructions != null &&
+            !supportsCapability(server.initializeResult?.capabilities?.experimental, "honnyakuTranslationInstructions")) return
+        val instructed = pendingInstructionRequest?.takeIf {
+            it.viewport.document === document && it.stamp == document.modificationStamp && instructions != null
+        }
+        if (instructed == null) pendingInstructionRequest = null
         val file = source.file
         if (!isTranslationFile(file)) return
         val preview = previewViewport?.invoke()?.takeIf { it.document === document }
         if (document.textLength == 0) return
-        val window = if (preview != null) {
+        val window = if (instructed != null) {
+            instructed.viewport.firstLine to instructed.viewport.lastLine + 1
+        } else if (preview != null) {
             translationLineWindow(preview.firstLine, preview.lastLine, document.lineCount)
         } else {
             if (editor == null) return
@@ -180,11 +215,12 @@ class TranslationSessionController(private val project: Project) : Disposable {
                 if (source.isResponse) source.uri else server.getDocumentIdentifier(file).uri,
                 source.snapshotVersion ?: server.getDocumentVersion(document), document.text,
             ),
-            window.first, window.second, ranges,
+            window.first, window.second, ranges, instructions, force = instructed != null,
         )
         val attempt = Attempt(server, params)
         if (lastAttempt == attempt || !retries.canAttempt(attempt)) return
-        lastAttempt = attempt
+        lastAttempt = attempt.takeUnless { instructed != null }
+        pendingInstructionRequest = null
         val request = Request(server)
         val manuallySynchronized = source.isResponse ||
             (source.isDiff && !FileEditorManager.getInstance(project).isFileOpen(file))

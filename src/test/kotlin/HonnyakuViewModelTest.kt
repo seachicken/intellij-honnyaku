@@ -218,6 +218,24 @@ class HonnyakuViewModelTest {
         assertEquals("retried", model.translation(a)?.translations?.single()?.text)
     }
 
+    @Test fun `instruction changes drop all languages and discard late results for the previous instruction`() {
+        val storage = TranslationHistory()
+        val english = translation(a)
+        val french = translation(a).copy(targetLanguage = "fr")
+        val otherFile = translation(b)
+        val model = HonnyakuViewModel(listOf(english, french, otherFile), storage::save)
+        model.clearTranslationCache(a)
+        model.receiveTranslationForInstructions(english.copy(partial = true), currentInstructions = false)
+        model.receiveTranslationForInstructions(english, currentInstructions = false)
+        assertTrue(model.previewTranslations(a).isEmpty())
+        assertEquals(listOf(otherFile), storage.read())
+
+        val instructed = english.copy(instructionKey = "current")
+        model.receiveTranslation(instructed)
+        assertEquals(listOf(instructed), model.history(a))
+        assertEquals(listOf(otherFile, instructed), storage.read())
+    }
+
     private val a = "file:///a.md"
     private val b = "file:///b.md"
     private fun translation(uri: String, text: String = "translated") =

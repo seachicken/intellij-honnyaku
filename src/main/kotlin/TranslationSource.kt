@@ -46,9 +46,11 @@ internal data class TranslationSource(
 }
 
 /** Responses are read back in the preferred language; file Auto remains optimized for writing. */
-internal fun TranslationPreferences.previewLanguage(source: TranslationSource?): String =
-    if (source?.isResponse == true && targetLanguage == "Auto") preferredLanguage
-    else previewLanguage(source?.document?.text.orEmpty())
+internal fun TranslationPreferences.previewLanguage(source: TranslationSource?): String {
+    val target = targetLanguage(source?.uri)
+    return if (source?.isResponse == true && target == "Auto") preferredLanguage
+    else resolvedTarget(source?.document?.text.orEmpty(), target)
+}
 
 @Service(Service.Level.PROJECT)
 internal class TranslationSources(private val project: Project) : Disposable {

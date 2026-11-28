@@ -56,13 +56,15 @@ internal fun isTranslationFile(file: VirtualFile): Boolean =
     }
 
 internal class HonnyakuServerDescriptor(project: Project) : ProjectWideLspServerDescriptor(project, "Honnyaku") {
-    override fun createInitializationOptions(): Any =
-        translationInitializationOptions(
-            project.service<HonnyakuSettings>().preferences.model,
-            project.service<TranslationHistory>().read(),
-            project.service<HonnyakuSettings>().preferences.previewLanguage(
-                project.service<TranslationSources>().current),
+    override fun createInitializationOptions(): Any {
+        val settings = project.service<HonnyakuSettings>()
+        val preferences = settings.preferences
+        return translationInitializationOptions(
+            preferences.model,
+            project.service<TranslationHistory>().read().filter(settings::matchesInstructions),
+            preferences.previewLanguage(project.service<TranslationSources>().current),
         )
+    }
 
     override val lspServerListener: LspServerListener = object : LspServerListener {
         override fun serverStopped(shutdownNormally: Boolean) {
@@ -155,6 +157,8 @@ data class VisibleTranslationParams(
     val startLine: Int,
     val endLine: Int,
     val ranges: List<Range>? = null,
+    val instructions: String? = null,
+    val force: Boolean = false,
 )
 
 internal fun supportsViewportTranslation(experimental: Any?): Boolean = when (experimental) {
@@ -178,9 +182,13 @@ internal fun translationInitializationOptions(
     model: String,
     saved: List<TranslationUpdate>,
     targetLanguage: String? = null,
-): Map<String, Any> = translationModelOptions(model) +
-    (if (saved.isEmpty()) emptyMap() else mapOf("initialTranslations" to saved)) +
-    (targetLanguage?.let { mapOf("targetLanguage" to it) } ?: emptyMap())
+): Map<String, Any> = buildMap {
+    putAll(translationModelOptions(model))
+    val (normal, instructed) = saved.partition { it.instructionKey == null }
+    if (normal.isNotEmpty()) put("initialTranslations", normal)
+    if (instructed.isNotEmpty()) put("instructedTranslations", instructed)
+    if (targetLanguage != null) put("targetLanguage", targetLanguage)
+}
 
 class HonnyakuLanguageClient(
     private val project: Project,
@@ -227,8 +235,8 @@ class HonnyakuLanguageClient(
     fun translations(update: TranslationUpdate) {
         ApplicationManager.getApplication().invokeLater {
             if (project.isDisposed) return@invokeLater
-            val viewModel = project.service<HonnyakuSettings>().viewModel
-            viewModel.receiveTranslation(update, usageSessionId)
+            val settings = project.service<HonnyakuSettings>()
+            settings.viewModel.receiveTranslationForInstructions(update, usageSessionId, settings.matchesInstructions(update))
         }
     }
 
@@ -243,6 +251,7 @@ data class TranslationUpdate(
     val pending: Boolean = false,
     val restored: Boolean = false,
     val partial: Boolean = false,
+    val instructionKey: String? = null,
 )
 
 data class ParagraphTranslation(val sourceText: String, val text: String?, val error: String?, val range: Range? = null)

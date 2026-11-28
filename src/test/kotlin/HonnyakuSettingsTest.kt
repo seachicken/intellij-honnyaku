@@ -1,11 +1,13 @@
 package honnyaku
 
+import com.intellij.util.xmlb.XmlSerializer
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.junit.Assert.*
 import org.junit.Test
 
 class HonnyakuSettingsTest {
+    private val sourceUri = "file:/sample.md"
     @Test fun `translation preferences restore together without project state`() {
         val preferences = HonnyakuPreferences()
         preferences.state.apply {
@@ -20,26 +22,39 @@ class HonnyakuSettingsTest {
         ), restored.state)
     }
 
-    @Test fun `projects share model and preferred language but keep preview language project local`() {
+    @Test fun `projects share model and preferred language but keep preview language source local`() {
         val global = HonnyakuPreferences.SettingsState()
         val firstState = HonnyakuSettings.SettingsState()
         val secondState = HonnyakuSettings.SettingsState()
-        val first = TranslationPreferences(global, firstState)
-        val second = TranslationPreferences(global, secondState)
+        val first = TranslationPreferences(global, firstState) { sourceUri }
+        val second = TranslationPreferences(global, secondState) { sourceUri }
         first.model = "chosen-model"
         first.preferredLanguage = "en"
         first.targetLanguage = "fr"
         assertEquals("chosen-model", second.model)
         assertEquals("en", second.preferredLanguage)
         assertEquals("Auto", second.targetLanguage)
-        assertEquals(HonnyakuSettings.SettingsState("fr"), firstState.copy())
+        assertEquals(mapOf(sourceUri to "fr"), firstState.targetLanguages)
+        assertEquals("Auto", first.targetLanguage("file:/other.md"))
+        assertEquals("fr", first.targetLanguage("file:///sample.md"))
+        first.targetLanguage = "Auto"
+        assertTrue(firstState.targetLanguages.isEmpty())
+    }
+
+    @Test fun `workspace state round trips source languages and multiline instructions`() {
+        val state = HonnyakuSettings.SettingsState(
+            targetLanguages = mapOf(sourceUri to "Preferred"),
+            translationInstructions = mapOf(sourceUri to "Translate quotes.\nPreserve Markdown."),
+        )
+        val restored = XmlSerializer.deserialize(XmlSerializer.serialize(state), HonnyakuSettings.SettingsState::class.java)
+        assertEquals(state, restored)
     }
 
     @Test fun `preview resolves auto and respects an explicit language`() {
         val preferences = TranslationPreferences(
             HonnyakuPreferences.SettingsState(preferredLanguage = "en"),
             HonnyakuSettings.SettingsState(),
-        )
+        ) { sourceUri }
         preferences.targetLanguage = "Auto"
         assertEquals(automaticTargetLanguage("日本語です", "en"), preferences.previewLanguage("日本語です"))
         preferences.targetLanguage = "fr"
@@ -48,7 +63,7 @@ class HonnyakuSettingsTest {
 
     @Test fun `preferred follows reading language while auto supports writing`() {
         val global = HonnyakuPreferences.SettingsState(preferredLanguage = "ja")
-        val preferences = TranslationPreferences(global, HonnyakuSettings.SettingsState())
+        val preferences = TranslationPreferences(global, HonnyakuSettings.SettingsState()) { sourceUri }
         preferences.targetLanguage = "Preferred"
         assertEquals("ja", preferences.previewLanguage("English text"))
         global.preferredLanguage = "fr"
@@ -62,8 +77,8 @@ class HonnyakuSettingsTest {
         for (language in listOf("Japanese", "English", "Chinese", "Chinese (Traditional, Taiwan)", "unsupported", "")) {
             val preferences = TranslationPreferences(
                 HonnyakuPreferences.SettingsState(preferredLanguage = language),
-                HonnyakuSettings.SettingsState(targetLanguage = language),
-            )
+                HonnyakuSettings.SettingsState(targetLanguages = mapOf(sourceUri to language)),
+            ) { sourceUri }
             assertEquals("ja", preferences.preferredLanguage)
             assertEquals("Auto", preferences.targetLanguage)
         }
@@ -72,7 +87,7 @@ class HonnyakuSettingsTest {
     @Test fun `traditional Chinese target reaches server and preview`() {
         val preferences = TranslationPreferences(
             HonnyakuPreferences.SettingsState(), HonnyakuSettings.SettingsState(),
-        )
+        ) { sourceUri }
         preferences.targetLanguage = "zh-Hant"
         val language = preferences.resolvedTarget("source")
         assertEquals("zh-Hant",

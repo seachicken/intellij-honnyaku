@@ -40,11 +40,21 @@ class HonnyakuViewModel(
         if (uri == null) emptyList() else history.filter { key(it.uri) == key(uri) }
     internal fun previewTranslations(uri: String?): List<TranslationUpdate> =
         history(uri) + listOfNotNull(translation(uri)?.takeIf { it.partial })
-    fun clearTranslationCache(uri: String, language: String) {
+    fun clearTranslationCache(uri: String, language: String? = null) {
         val normalized = key(uri)
-        history.removeAll { key(it.uri) == normalized && it.targetLanguage == language }
+        history.removeAll { key(it.uri) == normalized && (language == null || it.targetLanguage == language) }
         translations.remove(normalized)
         history.lastOrNull { key(it.uri) == normalized }?.let { translations[normalized] = it }
+        saveHistory(history.toList())
+        changed()
+    }
+
+    internal fun discardOutdatedInstructions(matches: (TranslationUpdate) -> Boolean) {
+        if (!history.removeAll { !matches(it) }) return
+        translations.entries.removeAll { !matches(it.value) }
+        for (update in history.asReversed()) {
+            translations.putIfAbsent(key(update.uri), update)
+        }
         saveHistory(history.toList())
         changed()
     }
@@ -85,8 +95,16 @@ class HonnyakuViewModel(
         changed()
     }
 
-    fun receiveTranslation(update: TranslationUpdate, sessionId: String = currentSession) {
+    fun receiveTranslation(update: TranslationUpdate, sessionId: String = currentSession) =
+        receiveTranslationForInstructions(update, sessionId, currentInstructions = true)
+
+    internal fun receiveTranslationForInstructions(
+        update: TranslationUpdate,
+        sessionId: String = currentSession,
+        currentInstructions: Boolean,
+    ) {
         if (update.partial) {
+            if (!currentInstructions) return
             translations[key(update.uri)] = update
             activity.progress(key(update.uri).toString(), update.version, update.translations)
             changed()
@@ -94,15 +112,18 @@ class HonnyakuViewModel(
         }
         if (update.pending) {
             activeUsageUris[sessionId] = update.uri
-            activity.started(key(update.uri).toString(), update.version, update.translations)
-            changed()
+            if (currentInstructions) {
+                activity.started(key(update.uri).toString(), update.version, update.translations)
+                changed()
+            }
             return
         }
         if (!update.restored) activity.completed(key(update.uri).toString(), update.version)
-        if (update.translations.isNotEmpty()) {
+        if (currentInstructions && update.translations.isNotEmpty()) {
             val previous = translation(update.uri)
             translations[key(update.uri)] = update
-            if (previous?.partial == true || previous?.translations != update.translations || previous.targetLanguage != update.targetLanguage) {
+            if (previous?.partial == true || previous?.translations != update.translations || previous.targetLanguage != update.targetLanguage ||
+                previous.instructionKey != update.instructionKey) {
                 history.add(update)
                 saveHistory(history.toList())
             }

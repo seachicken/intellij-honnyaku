@@ -1,11 +1,13 @@
 package honnyaku
 
+import com.intellij.icons.AllIcons
 import com.intellij.ide.DataManager
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.actionSystem.SplitButtonAction
 import com.intellij.openapi.actionSystem.ToggleAction
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.WriteIntentReadAction
@@ -30,15 +32,20 @@ import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
+import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.IconLoader
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.platform.lsp.api.LspServerState
 import com.intellij.platform.lsp.api.LspServerManager
+import com.intellij.ui.BadgeIcon
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBLabel
+import com.intellij.ui.components.JBScrollPane
+import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.content.ContentFactory
 import com.intellij.util.ui.AsyncProcessIcon
 import com.intellij.util.ui.JBUI
@@ -147,7 +154,7 @@ class HonnyakuTranslationPanel(
     private var clearingCache = false
     private val languageControls = TranslationLanguageControls(modelSettings, { refreshSelectedFile() }, {
         com.intellij.openapi.options.ShowSettingsUtil.getInstance().showSettingsDialog(project, HonnyakuConfigurable::class.java)
-    }) {
+    }, onInstructions = ::showInstructions, onClearCache = {
         val uri = displayedUri
         val language = activeLanguage
         if (uri != null && language != null && !clearingCache) {
@@ -158,7 +165,7 @@ class HonnyakuTranslationPanel(
                 refreshSelectedFile()
             }
         }
-    }
+    })
     val titleActions: List<AnAction> get() = languageControls.actions
 
     init {
@@ -193,16 +200,7 @@ class HonnyakuTranslationPanel(
         project.service<TranslationSessionController>().registerPreviewViewport(this) {
             if (disposed || !isShowing || (!previewScrolledManually &&
                     project.service<TranslationSources>().current?.isResponse != true)) null else {
-                sourceDocument?.let { source ->
-                    val area = viewer.scrollingModel.visibleArea
-                    if (area.height <= 0 || area.width <= 0) null else {
-                        fun sourceLine(y: Int): Int {
-                            val offset = viewer.logicalPositionToOffset(viewer.xyToLogicalPosition(Point(area.x, y)))
-                            return source.getLineNumber(projection.sourceOffset(offset).coerceIn(0, source.textLength))
-                        }
-                        TranslationViewport(source, sourceLine(area.y), sourceLine(area.y + area.height - 1))
-                    }
-                }
+                visiblePreview()
             }
         }
         EditorFactory.getInstance().eventMulticaster.addVisibleAreaListener(TranslationScrollListener(
@@ -275,6 +273,60 @@ class HonnyakuTranslationPanel(
         }, com.intellij.openapi.application.ModalityState.nonModal())
     }
 
+    private fun visiblePreview(): TranslationViewport? {
+        val source = sourceDocument ?: return null
+        val area = viewer.scrollingModel.visibleArea
+        if (area.height <= 0 || area.width <= 0) return null
+        fun sourceLine(y: Int): Int {
+            val offset = viewer.logicalPositionToOffset(viewer.xyToLogicalPosition(Point(area.x, y)))
+            return sourceLineAt(offset, source)
+        }
+        return TranslationViewport(source, sourceLine(area.y), sourceLine(area.y + area.height - 1))
+    }
+
+    private fun sourceLineAt(offset: Int, source: com.intellij.openapi.editor.Document): Int =
+        source.getLineNumber(projection.sourceOffset(offset).coerceIn(0, source.textLength))
+
+    private fun showInstructions() {
+        val uri = displayedUri ?: return
+        val viewport = WriteIntentReadAction.compute<TranslationViewport?> {
+            val source = sourceDocument ?: return@compute null
+            val selection = viewer.selectionModel
+            if (selection.hasSelection()) {
+                TranslationViewport(source, sourceLineAt(selection.selectionStart, source),
+                    sourceLineAt(selection.selectionEnd - 1, source))
+            } else visiblePreview()
+        }
+        val stamp = viewport?.document?.modificationStamp
+        val settings = project.service<HonnyakuSettings>()
+        val input = JBTextArea(settings.instructions(uri), 4, 42).apply {
+            lineWrap = true
+            wrapStyleWord = true
+            accessibleContext.accessibleName = "Translation instructions"
+        }
+        object : DialogWrapper(project) {
+            init {
+                title = "Translation Instructions"
+                setOKButtonText("Apply")
+                init()
+            }
+
+            override fun getPreferredFocusedComponent(): JComponent = input
+
+            override fun createCenterPanel(): JComponent = JPanel(BorderLayout(0, JBUI.scale(8))).apply {
+                add(JBScrollPane(input), BorderLayout.CENTER)
+                add(JBLabel("Applies to this source. Clear the text to remove the instructions."), BorderLayout.SOUTH)
+            }
+
+            override fun doOKAction() {
+                if (project.service<TranslationSessionController>().applyInstructions(uri, input.text.trim(), viewport, stamp)) {
+                    refreshSelectedFile()
+                    super.doOKAction()
+                }
+            }
+        }.show()
+    }
+
     private fun refreshSelectedFileUnderLock() {
         if (disposed || project.isDisposed) return
         val uri = viewModel.selectedUri
@@ -322,10 +374,14 @@ class HonnyakuTranslationPanel(
             viewModel.resetRuntimeState()
             restartServer()
         }
+        val instructions = uri?.let { project.service<HonnyakuSettings>().instructions(it) }.orEmpty()
+        val instructionsKey = instructionKey(instructions)
+        languageControls.updateInstructions(matchingSource != null && sourceDocument?.textLength?.let { it > 0 } == true,
+            instructions.isNotEmpty())
         languageControls.updateCacheAction(language, !clearingCache && viewModel.pendingCount(uri) == 0 && sourceDocument != null &&
             viewModel.history(uri).any { it.targetLanguage == language })
         projection = translationDocument(sourceDocument?.text.orEmpty(), viewModel.previewTranslations(uri).filter {
-            it.targetLanguage == language
+            it.targetLanguage == language && it.instructionKey == instructionsKey
         })
         val previewTextChanged = viewer.document.text != projection.text
         updateViewerText(projection.text)
@@ -334,20 +390,27 @@ class HonnyakuTranslationPanel(
             projection.displayOffset(it.start) to projection.displayOffset(it.end)
         })
         val pending = viewModel.pendingCount(uri)
-        val errors = viewModel.translation(uri)?.takeIf { it.targetLanguage == language }?.translations.orEmpty().mapNotNull { it.error }
+        val errors = viewModel.translation(uri)
+            ?.takeIf { it.targetLanguage == language && it.instructionKey == instructionsKey }
+            ?.translations.orEmpty().mapNotNull { it.error }
         val waitingForResponse = matchingSource?.isResponse == true && sourceDocument?.textLength == 0
-        loadingStatus.isVisible = pending > 0 || errors.isNotEmpty() || waitingForResponse
+        val runningServer = if (waitingForResponse || instructions.isNotEmpty()) {
+            LspServerManager.getInstance(project).getServersForProvider(LanguageServerProvider::class.java)
+                .firstOrNull { it.state == LspServerState.Running }
+        } else null
+        val needsInstructionSupport = instructions.isNotEmpty() && runningServer != null &&
+            !supportsCapability(runningServer.initializeResult?.capabilities?.experimental, "honnyakuTranslationInstructions")
+        loadingStatus.isVisible = pending > 0 || errors.isNotEmpty() || waitingForResponse || needsInstructionSupport
         loadingIcon.isVisible = pending > 0
         if (pending > 0 && isShowing) loadingIcon.resume() else loadingIcon.suspend()
         loadingLabel.text = if (pending > 0) "Translating $pending line${if (pending == 1) "" else "s"}…"
+            else if (needsInstructionSupport) "Update the Honnyaku server to use translation instructions."
             else if (waitingForResponse) {
-                val server = LspServerManager.getInstance(project).getServersForProvider(LanguageServerProvider::class.java)
-                    .firstOrNull { it.state == LspServerState.Running }
-                if (server != null && !supportsCapability(server.initializeResult?.capabilities?.experimental, "honnyakuThreadResponses"))
+                if (runningServer != null &&
+                    !supportsCapability(runningServer.initializeResult?.capabilities?.experimental, "honnyakuThreadResponses")) {
                     "Update the Honnyaku server to translate Codex responses."
-                else "Waiting for a Codex response…"
-            }
-            else "Translation failed · Click to copy error"
+                } else "Waiting for a Codex response…"
+            } else "Translation failed · Click to copy error"
         translationErrorDetails = if (pending > 0) "" else errors.distinct().joinToString("\n")
         loadingLabel.cursor = java.awt.Cursor.getPredefinedCursor(
             if (translationErrorDetails.isNotBlank()) java.awt.Cursor.HAND_CURSOR else java.awt.Cursor.DEFAULT_CURSOR,
@@ -500,7 +563,7 @@ internal fun automaticTargetLanguage(source: String, preferred: String): String 
         .maxByOrNull { it.second }?.first ?: "en"
 }
 
-internal fun TranslationPreferences.resolvedTarget(source: String): String =
+internal fun TranslationPreferences.resolvedTarget(source: String, targetLanguage: String = this.targetLanguage): String =
     when (targetLanguage) {
         "Auto" -> automaticTargetLanguage(source, preferredLanguage)
         "Preferred" -> preferredLanguage
@@ -516,14 +579,18 @@ internal class TranslationLanguageControls(
     private val onChange: () -> Unit,
     onSettings: () -> Unit,
     onClearCache: () -> Unit = {},
+    onInstructions: () -> Unit = {},
 ) {
     private var automaticLanguage = "en"
     private var canClearCache = false
     private var cacheLanguage = ""
+    private var canSetInstructions = false
+    private var hasInstructions = false
     private val target = object : com.intellij.openapi.actionSystem.ex.ComboBoxAction(), DumbAware {
         init { isSmallVariant = true }
         override fun getActionUpdateThread() = ActionUpdateThread.EDT
         override fun update(event: AnActionEvent) {
+            event.presentation.isEnabled = settings.hasSource()
             event.presentation.text = targetLabel(settings.targetLanguage, compact = true)
             event.presentation.description = "Translation target: ${targetLabel(settings.targetLanguage, compact = false)}"
         }
@@ -539,15 +606,49 @@ internal class TranslationLanguageControls(
             }
         }
     }
-    private val clearCache = object : DumbAwareAction("Retranslate", "Retranslate", com.intellij.icons.AllIcons.Actions.Refresh) {
+    private val refreshIcon = AllIcons.Actions.Refresh
+    private val instructionsBadge = JBColor.namedColor("Actions.Green", JBColor(0x59A869, 0x6AAB73))
+    private val refreshWithInstructionsIcon = BadgeIcon(refreshIcon, instructionsBadge)
+    private val disabledRefreshIcon = IconLoader.getDisabledIcon(refreshIcon)
+    private val disabledRefreshWithInstructionsIcon = BadgeIcon(disabledRefreshIcon, instructionsBadge)
+
+    private val clearCache = object : DumbAwareAction("Retranslate", "Retranslate", refreshIcon) {
         override fun getActionUpdateThread() = ActionUpdateThread.EDT
         override fun update(event: AnActionEvent) {
             event.presentation.isEnabled = canClearCache
-            event.presentation.description = "Retranslate in $cacheLanguage"
+            event.presentation.icon = if (hasInstructions) refreshWithInstructionsIcon else refreshIcon
+            event.presentation.description = if (hasInstructions) "Retranslate in $cacheLanguage with instructions"
+                else "Retranslate in $cacheLanguage"
         }
-        override fun actionPerformed(event: AnActionEvent) = onClearCache()
+        override fun actionPerformed(event: AnActionEvent) {
+            if (canClearCache) onClearCache()
+        }
     }
-    val actions: List<AnAction> = listOf(target, clearCache,
+    private val editInstructions = object : DumbAwareAction("Retranslate with Instructions…") {
+        override fun getActionUpdateThread() = ActionUpdateThread.EDT
+        override fun update(event: AnActionEvent) {
+            event.presentation.isEnabled = canSetInstructions || hasInstructions
+            event.presentation.text = if (hasInstructions) "Edit Translation Instructions…" else "Retranslate with Instructions…"
+        }
+        override fun actionPerformed(event: AnActionEvent) {
+            if (canSetInstructions || hasInstructions) onInstructions()
+        }
+    }
+    private val retranslate = object : SplitButtonAction(DefaultActionGroup(clearCache, editInstructions)), DumbAware {
+        override fun getActionUpdateThread() = ActionUpdateThread.EDT
+        override fun getMainAction(event: AnActionEvent): AnAction = clearCache
+        override fun useDynamicSplitButton() = false
+        override fun update(event: AnActionEvent) {
+            super.update(event)
+            // The menu remains available for untranslated documents.
+            event.presentation.isEnabled = canClearCache || canSetInstructions || hasInstructions
+            if (!canClearCache) {
+                event.presentation.icon = if (hasInstructions) disabledRefreshWithInstructionsIcon else disabledRefreshIcon
+                event.presentation.description = if (hasInstructions) "Translation instructions are active" else "Retranslate"
+            }
+        }
+    }
+    val actions: List<AnAction> = listOf(target, retranslate,
         object : DumbAwareAction("Honnyaku settings", "Honnyaku settings", com.intellij.icons.AllIcons.General.Settings) {
             override fun actionPerformed(event: AnActionEvent) = onSettings()
         },
@@ -562,6 +663,11 @@ internal class TranslationLanguageControls(
     fun updateCacheAction(language: String, enabled: Boolean) {
         canClearCache = enabled
         cacheLanguage = language
+    }
+
+    fun updateInstructions(enabled: Boolean, active: Boolean) {
+        canSetInstructions = enabled
+        hasInstructions = active
     }
 
     fun updateTarget(language: String) {
