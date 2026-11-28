@@ -55,8 +55,9 @@ intellijPlatform {
     pluginConfiguration.changeNotes = """
         <h2>New Features</h2>
         <ul>
-            <li>Translate Codex responses from the active Air conversation tab</li>
-            <li>Follow new responses automatically and translate them into your preferred language when the target language is set to Auto</li>
+            <li>Set custom translation instructions for each file or conversation and retranslate with those instructions from the Honnyaku tool window.</li>
+            <li>Translate comments in files whose syntax is recognized by a TextMate bundle.</li>
+            <li>Remember the target language for each translation source and use the most recently selected language for sources without a saved preference.</li>
         </ul>
     """.trimIndent()
     nativeVariants {
