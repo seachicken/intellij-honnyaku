@@ -41,7 +41,6 @@ import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.platform.lsp.api.LspServerState
 import com.intellij.platform.lsp.api.LspServerManager
-import com.intellij.ui.BadgeIcon
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
@@ -51,6 +50,7 @@ import com.intellij.util.ui.AsyncProcessIcon
 import com.intellij.util.ui.JBUI
 import java.awt.BorderLayout
 import java.awt.Color
+import java.awt.Component
 import java.awt.Container
 import java.awt.Dimension
 import java.awt.FlowLayout
@@ -59,8 +59,13 @@ import java.awt.Graphics2D
 import java.awt.LayoutManager
 import java.awt.LinearGradientPaint
 import java.awt.Point
+import java.awt.RenderingHints
 import java.awt.event.HierarchyEvent
+import java.awt.geom.Area
+import java.awt.geom.Ellipse2D
+import java.awt.geom.Rectangle2D
 import java.net.URI
+import javax.swing.Icon
 import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JLabel
@@ -608,9 +613,9 @@ internal class TranslationLanguageControls(
     }
     private val refreshIcon = AllIcons.Actions.Refresh
     private val instructionsBadge = JBColor.namedColor("Actions.Green", JBColor(0x59A869, 0x6AAB73))
-    private val refreshWithInstructionsIcon = BadgeIcon(refreshIcon, instructionsBadge)
+    private val refreshWithInstructionsIcon = InstructionsBadgeIcon(refreshIcon, instructionsBadge)
     private val disabledRefreshIcon = IconLoader.getDisabledIcon(refreshIcon)
-    private val disabledRefreshWithInstructionsIcon = BadgeIcon(disabledRefreshIcon, instructionsBadge)
+    private val disabledRefreshWithInstructionsIcon = InstructionsBadgeIcon(disabledRefreshIcon, instructionsBadge)
 
     private val clearCache = object : DumbAwareAction("Retranslate", "Retranslate", refreshIcon) {
         override fun getActionUpdateThread() = ActionUpdateThread.EDT
@@ -672,6 +677,42 @@ internal class TranslationLanguageControls(
 
     fun updateTarget(language: String) {
         if (settings.targetLanguage == "Auto") automaticLanguage = language
+    }
+}
+
+private class InstructionsBadgeIcon(private val base: Icon, private val color: Color) : Icon {
+    override fun getIconWidth() = base.iconWidth
+    override fun getIconHeight() = base.iconHeight
+
+    override fun paintIcon(component: Component?, graphics: Graphics, x: Int, y: Int) {
+        val width = iconWidth.toDouble()
+        val height = iconHeight.toDouble()
+        val centerX = x + width * 0.825
+        val centerY = y + height * 0.175
+        val size = minOf(width, height)
+        val radius = size * 0.175
+        val cutoutRadius = radius + size * 0.075
+        val iconArea = Area(Rectangle2D.Double(x.toDouble(), y.toDouble(), width, height))
+        iconArea.subtract(Ellipse2D.Double(
+            centerX - cutoutRadius, centerY - cutoutRadius, cutoutRadius * 2, cutoutRadius * 2,
+        ).let(::Area))
+
+        val baseGraphics = graphics.create() as Graphics2D
+        try {
+            baseGraphics.clip(iconArea)
+            base.paintIcon(component, baseGraphics, x, y)
+        } finally {
+            baseGraphics.dispose()
+        }
+
+        val badgeGraphics = graphics.create() as Graphics2D
+        try {
+            badgeGraphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            badgeGraphics.color = color
+            badgeGraphics.fill(Ellipse2D.Double(centerX - radius, centerY - radius, radius * 2, radius * 2))
+        } finally {
+            badgeGraphics.dispose()
+        }
     }
 }
 

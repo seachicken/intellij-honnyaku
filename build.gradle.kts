@@ -1,4 +1,6 @@
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
+import org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask
+import org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask.FailureLevel
 import org.gradle.api.tasks.bundling.Zip
 import org.jetbrains.changelog.markdownToHTML
 
@@ -17,6 +19,7 @@ dependencies {
     // IntelliJ Platform Gradle Plugin Dependencies Extension - read more: https://plugins.jetbrains.com/docs/intellij/tools-intellij-platform-gradle-plugin-dependencies-extension.html
     intellijPlatform {
         intellijIdea("2026.1")
+        pluginVerifier("1.411")
         testFramework(TestFrameworkType.Platform)
         testBundledPlugin("org.jetbrains.plugins.yaml")
         bundledPlugin("org.jetbrains.plugins.textmate")
@@ -28,6 +31,13 @@ dependencies {
 
 version = providers.gradleProperty("pluginVersion").getOrElse(version.toString())
 
+val verificationArchive = providers.gradleProperty("verificationArchive")
+tasks.named<VerifyPluginTask>("verifyPlugin") {
+    if (verificationArchive.isPresent) {
+        archiveFile.set(layout.projectDirectory.file(verificationArchive.get()))
+    }
+}
+
 tasks.withType<Zip>().configureEach {
     filesMatching("**/bin/honnyaku") {
         permissions { unix("755") }
@@ -35,6 +45,16 @@ tasks.withType<Zip>().configureEach {
 }
 
 intellijPlatform {
+    pluginVerification {
+        ides { current() }
+        failureLevel = listOf(
+            FailureLevel.COMPATIBILITY_PROBLEMS,
+            FailureLevel.MISSING_DEPENDENCIES,
+            FailureLevel.INTERNAL_API_USAGES,
+            FailureLevel.OVERRIDE_ONLY_API_USAGES,
+            FailureLevel.SCHEDULED_FOR_REMOVAL_API_USAGES,
+        )
+    }
     pluginConfiguration.description = providers.fileContents(layout.projectDirectory.file("README.md")).asText.map {
         val start = "<!-- Plugin description -->"
         val end = "<!-- Plugin description end -->"

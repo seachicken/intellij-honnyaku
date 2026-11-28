@@ -78,6 +78,12 @@ jobs:
                           assert (entry.external_attr >> 16) & 0o111, f"Server is not executable: {bundles[0]}"
           PY
 
+      - name: Verify release distributions
+        run: |
+          for bundle in build/distributions/*-{linux,mac,windows}-{x86_64,arm64}.zip; do
+            ./gradlew --no-daemon verifyPlugin -PpluginVersion="$VERSION" -PverificationArchive="$bundle" --stacktrace
+          done
+
       - name: Publish to JetBrains Marketplace
         env:
           PUBLISH_TOKEN: ${{ secrets.PUBLISH_TOKEN }}

@@ -24,6 +24,6 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
-      - name: Run tests and validate plugin structure
-        run: ./gradlew --no-daemon test verifyPluginStructure --stacktrace
+      - name: Run tests and verify plugin compatibility
+        run: ./gradlew --no-daemon test verifyPluginStructure verifyPlugin --stacktrace
 
