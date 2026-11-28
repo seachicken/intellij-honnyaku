@@ -403,6 +403,11 @@ internal fun textTranslationRanges(project: Project, document: Document): List<R
         val line = document.getLineNumber(offset)
         return Position(line, offset - document.getLineStartOffset(line))
     }
+    CommentRangeProvider.EP_NAME.extensionList.firstNotNullOfOrNull {
+        it.commentRanges(project, psi.virtualFile, document.charsSequence)
+    }?.let { comments ->
+        return comments.map { Range(position(it.startOffset), position(it.endOffset)) }
+    }
     psi.accept(object : PsiRecursiveElementWalkingVisitor() {
         override fun visitElement(element: PsiElement) {
             val range = when {

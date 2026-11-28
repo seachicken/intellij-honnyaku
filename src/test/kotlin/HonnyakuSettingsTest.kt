@@ -26,7 +26,9 @@ class HonnyakuSettingsTest {
         val global = HonnyakuPreferences.SettingsState()
         val firstState = HonnyakuSettings.SettingsState()
         val secondState = HonnyakuSettings.SettingsState()
-        val first = TranslationPreferences(global, firstState) { sourceUri }
+        val otherUri = "file:/other.md"
+        var selectedUri = sourceUri
+        val first = TranslationPreferences(global, firstState) { selectedUri }
         val second = TranslationPreferences(global, secondState) { sourceUri }
         first.model = "chosen-model"
         first.preferredLanguage = "en"
@@ -35,10 +37,17 @@ class HonnyakuSettingsTest {
         assertEquals("en", second.preferredLanguage)
         assertEquals("Auto", second.targetLanguage)
         assertEquals(mapOf(sourceUri to "fr"), firstState.targetLanguages)
-        assertEquals("Auto", first.targetLanguage("file:/other.md"))
+        assertEquals("fr", first.targetLanguage(otherUri))
         assertEquals("fr", first.targetLanguage("file:///sample.md"))
+
+        selectedUri = otherUri
         first.targetLanguage = "Auto"
-        assertTrue(firstState.targetLanguages.isEmpty())
+        assertEquals("Auto", first.targetLanguage("file:/new.md"))
+        assertEquals("fr", first.targetLanguage(sourceUri))
+        selectedUri = sourceUri
+        first.targetLanguage = "Preferred"
+        assertEquals("Preferred", first.targetLanguage("file:/new.md"))
+        assertEquals("Auto", first.targetLanguage(otherUri))
     }
 
     @Test fun `workspace state round trips source languages and multiline instructions`() {
@@ -46,8 +55,10 @@ class HonnyakuSettingsTest {
             targetLanguages = mapOf(sourceUri to "Preferred"),
             translationInstructions = mapOf(sourceUri to "Translate quotes.\nPreserve Markdown."),
         )
+        state.defaultTargetLanguage = "fr"
         val restored = XmlSerializer.deserialize(XmlSerializer.serialize(state), HonnyakuSettings.SettingsState::class.java)
         assertEquals(state, restored)
+        assertEquals("fr", restored.defaultTargetLanguage)
     }
 
     @Test fun `preview resolves auto and respects an explicit language`() {

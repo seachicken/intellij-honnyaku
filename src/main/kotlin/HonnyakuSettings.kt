@@ -62,13 +62,18 @@ class TranslationPreferences(
         get() = targetLanguage(sourceUri())
         set(value) {
             val key = sourceUri()?.let(::translationSourceKey) ?: return
-            local.targetLanguages = if (value == "Auto") local.targetLanguages - key
-                else local.targetLanguages + (key to value)
+            local.targetLanguages = local.targetLanguages + (key to value)
+            local.defaultTargetLanguage = value
         }
 
     internal fun targetLanguage(uri: String?): String =
         uri?.let { local.targetLanguages[translationSourceKey(it)] }
-            ?.takeIf { it == "Preferred" || languageOption(it) != null } ?: "Auto"
+            ?.takeIf(::isTargetLanguage)
+            ?: local.defaultTargetLanguage.takeIf(::isTargetLanguage)
+            ?: "Auto"
+
+    private fun isTargetLanguage(value: String): Boolean =
+        value == "Auto" || value == "Preferred" || languageOption(value) != null
 
     internal fun hasSource(): Boolean = sourceUri() != null
 
@@ -81,7 +86,9 @@ class HonnyakuSettings(private val project: Project) : PersistentStateComponent<
     data class SettingsState(
         var targetLanguages: Map<String, String> = emptyMap(),
         var translationInstructions: Map<String, String> = emptyMap(),
-    )
+    ) {
+        var defaultTargetLanguage: String = "Auto"
+    }
     private var settingsState = SettingsState()
     override fun getState(): SettingsState = settingsState
     override fun loadState(state: SettingsState) {

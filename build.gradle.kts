@@ -19,6 +19,7 @@ dependencies {
         intellijIdea("2026.1")
         testFramework(TestFrameworkType.Platform)
         testBundledPlugin("org.jetbrains.plugins.yaml")
+        bundledPlugin("org.jetbrains.plugins.textmate")
 
         // Add plugin dependencies for compilation here, for example:
         // bundledPlugin("com.intellij.java")

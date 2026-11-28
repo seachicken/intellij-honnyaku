@@ -14,6 +14,11 @@
          Read more: https://plugins.jetbrains.com/docs/intellij/plugin-compatibility.html -->
     <depends>com.intellij.modules.platform</depends>
     <depends>com.intellij.modules.lsp</depends>
+    <depends optional="true" config-file="honnyaku-textmate.xml">org.jetbrains.plugins.textmate</depends>
+
+    <extensionPoints>
+        <extensionPoint name="commentRangeProvider" interface="honnyaku.CommentRangeProvider" dynamic="true"/>
+    </extensionPoints>
 
     <!-- Extensions defined by the plugin.
          Read more: https://plugins.jetbrains.com/docs/intellij/plugin-extension-points.html -->

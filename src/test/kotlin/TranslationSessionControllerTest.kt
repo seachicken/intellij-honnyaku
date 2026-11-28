@@ -35,6 +35,19 @@ class TranslationSessionControllerTest : BasePlatformTestCase() {
         assertFalse(isWholeDocumentTranslation(file.virtualFile))
     }
 
+    fun testTextMateGoCommentsExcludeStrings() {
+        val source = "package main\nvar url = \"https://example.com\" // URL\n" +
+            "var raw = `/* string */`\n/* first\nsecond */\n"
+        val file = myFixture.configureByText("example.go", source)
+        assertEquals("textmate", file.fileType.name)
+        assertTrue(isTranslationFile(file.virtualFile))
+        val contents = textTranslationRanges(project, myFixture.editor.document)!!.map { range ->
+            val span = sourceOffsets(source, range)!!
+            source.substring(span.first, span.second)
+        }
+        assertEquals(listOf("// URL", "/* first\nsecond */"), contents.map(String::trimEnd))
+    }
+
     fun testMultilineCommentsKeepOriginalPositionsAfterAnEdit() {
         myFixture.configureByText("example.xml", "<a><!-- first\nsecond --></a>")
         val document = myFixture.editor.document

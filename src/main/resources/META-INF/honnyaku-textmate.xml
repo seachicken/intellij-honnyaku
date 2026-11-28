@@ -1,0 +1,5 @@
+<idea-plugin>
+    <extensions defaultExtensionNs="honnyaku.intellij-honnyaku">
+        <commentRangeProvider implementation="honnyaku.TextMateCommentRangeProvider"/>
+    </extensions>
+</idea-plugin>
