@@ -35,6 +35,8 @@ val verificationArchive = providers.gradleProperty("verificationArchive")
 tasks.named<VerifyPluginTask>("verifyPlugin") {
     if (verificationArchive.isPresent) {
         archiveFile.set(layout.projectDirectory.file(verificationArchive.get()))
+        // All native variants are checked against the same IDE installation.
+        freeArgs.add("-ignore-os-arch")
     }
 }
 
