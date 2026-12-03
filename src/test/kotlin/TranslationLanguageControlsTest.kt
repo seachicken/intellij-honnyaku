@@ -4,6 +4,7 @@ import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.SplitButtonAction
+import com.intellij.openapi.actionSystem.ToggleAction
 import com.intellij.openapi.actionSystem.ex.ComboBoxAction
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 
@@ -26,6 +27,21 @@ class TranslationLanguageControlsTest : BasePlatformTestCase() {
         val explicit = event(target)
         target.update(explicit)
         assertEquals("FR", explicit.presentation.text)
+    }
+
+    fun testSelectionMenuReadsCurrentSelectionWithoutRecreatingActions() {
+        var selected = "Auto"
+        val menu = selectionMenu("Target language", listOf("Auto" to "Auto", "fr" to "French"), { selected }) {
+            selected = it
+        }
+        val (automatic, french) = menu.getChildren(null).map { it as ToggleAction }
+        assertTrue(automatic.isSelected(event(automatic)))
+        assertFalse(french.isSelected(event(french)))
+
+        french.actionPerformed(event(french))
+
+        assertFalse(automatic.isSelected(event(automatic)))
+        assertTrue(french.isSelected(event(french)))
     }
 
     fun testHeaderActionsRetainRetranslateAndSettings() {

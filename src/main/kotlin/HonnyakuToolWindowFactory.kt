@@ -188,7 +188,7 @@ class HonnyakuTranslationPanel(
                     object : DumbAwareAction(usageLabel.text) {
                         override fun getActionUpdateThread() = ActionUpdateThread.EDT
                         override fun update(event: AnActionEvent) {
-                            event.presentation.isEnabled = viewModel.usageSessions(viewModel.selectedUri).isNotEmpty()
+                            event.presentation.isEnabled = usageLabel.hasSessions
                         }
                         override fun actionPerformed(event: AnActionEvent) {
                             usageLabel.showSessions(this@apply)
@@ -603,7 +603,7 @@ internal class TranslationLanguageControls(
             "Target language",
             (listOf("Auto", "Preferred") + translationLanguages.filter { it != settings.preferredLanguage })
                 .map { it to targetLabel(it, compact = false) },
-            settings.targetLanguage,
+            selected = { settings.targetLanguage },
         ) { language ->
             if (settings.targetLanguage != language) {
                 settings.targetLanguage = language
@@ -791,7 +791,7 @@ internal class TranslationModelPanel(
         (0 until selector.itemCount).map { selector.getItemAt(it).let { id ->
             id to (availableModel(id)?.label() ?: "Models unavailable")
         } },
-        settings.model, selector.isEnabled,
+        selected = { settings.model }, enabled = selector.isEnabled,
     ) { selector.selectedItem = it }
 
     private fun refreshPresentation() {
@@ -812,6 +812,7 @@ internal class TranslationModelPanel(
 
 internal class TokenUsageLabel : JBLabel() {
     private var sessions: List<TranslationUsageSession> = emptyList()
+    val hasSessions: Boolean get() = sessions.isNotEmpty()
     private var hovered = false
     init {
         foreground = JBColor.GRAY
@@ -837,21 +838,22 @@ internal class TokenUsageLabel : JBLabel() {
     }
 
     fun showSessions(anchor: javax.swing.JComponent) {
-        if (sessions.isEmpty()) return
-        val dateFormat = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
-            .withZone(java.time.ZoneId.systemDefault())
-        val rows = sessions.sortedByDescending { it.startedAt }.map { session ->
-            val usage = session.usage
-            arrayOf<Any>(dateFormat.format(java.time.Instant.ofEpochMilli(session.startedAt)),
-                languageOption(session.targetLanguage)?.displayCode ?: "—",
-                session.model.ifBlank { "Default" },
-                usage.inputTokens, usage.cachedInputTokens, usage.outputTokens, usage.totalTokens)
-        }.toTypedArray()
-        val table = com.intellij.ui.table.JBTable(object : javax.swing.table.DefaultTableModel(
-            rows, arrayOf("Started", "Target", "Model", "Input", "Cached input", "Output", "Total"),
-        ) {
-            override fun isCellEditable(row: Int, column: Int) = false
-        })
+        val snapshot = sessions
+        if (snapshot.isEmpty()) return
+        val model = object : javax.swing.table.AbstractTableModel() {
+            private val columns = listOf("Started", "Target", "Model", "Input", "Cached input", "Output", "Total")
+            var rows: List<Array<Any>> = emptyList()
+                set(value) {
+                    field = value
+                    fireTableDataChanged()
+                }
+            override fun getColumnCount() = columns.size
+            override fun getColumnName(column: Int) = columns[column]
+            override fun getRowCount() = rows.size
+            override fun getValueAt(row: Int, column: Int): Any = rows[row][column]
+        }
+        val table = com.intellij.ui.table.JBTable(model)
+        table.emptyText.text = "Loading sessions…"
         val numberRenderer = javax.swing.table.DefaultTableCellRenderer().apply {
             horizontalAlignment = javax.swing.SwingConstants.RIGHT
         }
@@ -868,10 +870,25 @@ internal class TokenUsageLabel : JBLabel() {
         val content = com.intellij.ui.components.JBScrollPane(table).apply {
             preferredSize = JBUI.size(850, 240)
         }
-        com.intellij.openapi.ui.popup.JBPopupFactory.getInstance()
+        val popup = JBPopupFactory.getInstance()
             .createComponentPopupBuilder(content, table).setTitle("Translation sessions")
             .setResizable(true).setMovable(true).setRequestFocus(true).createPopup()
-            .showUnderneathOf(anchor)
+        popup.showUnderneathOf(anchor)
+        val app = ApplicationManager.getApplication()
+        app.executeOnPooledThread {
+            val dateFormat = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+                .withZone(java.time.ZoneId.systemDefault())
+            val rows = snapshot.sortedByDescending { it.startedAt }.map { session ->
+                val usage = session.usage
+                arrayOf<Any>(dateFormat.format(java.time.Instant.ofEpochMilli(session.startedAt)),
+                    languageOption(session.targetLanguage)?.displayCode ?: "—",
+                    session.model.ifBlank { "Default" },
+                    usage.inputTokens, usage.cachedInputTokens, usage.outputTokens, usage.totalTokens)
+            }
+            SwingUtilities.invokeLater {
+                if (!popup.isDisposed) model.rows = rows
+            }
+        }
     }
 
     fun updateUsage(usage: TranslationTokenUsage?, sessions: List<TranslationUsageSession> = emptyList()) {
@@ -1047,7 +1064,7 @@ internal class OverflowToolbar(private val gap: Int = JBUI.scale(6)) : JPanel() 
 internal fun selectionMenu(
     title: String,
     choices: List<Pair<String, String>>,
-    selected: String?,
+    selected: () -> String?,
     enabled: Boolean = true,
     choicesEnabled: Boolean = enabled,
     select: (String) -> Unit,
@@ -1062,7 +1079,7 @@ internal fun selectionMenu(
                 super.update(event)
                 event.presentation.isEnabled = choicesEnabled
             }
-            override fun isSelected(event: AnActionEvent) = value == selected
+            override fun isSelected(event: AnActionEvent) = value == selected()
             override fun setSelected(event: AnActionEvent, state: Boolean) { if (state) select(value) }
         })
     }
