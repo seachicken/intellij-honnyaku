@@ -75,9 +75,10 @@ intellijPlatform {
     }
     pluginConfiguration.ideaVersion.sinceBuild = "261"
     pluginConfiguration.changeNotes = """
-        <h2>Compatibility</h2>
+        <h2>UI Improvements</h2>
         <ul>
-            <li>Improved compatibility with future IntelliJ Platform releases by updating how the preferred language selector and the translation instructions badge are rendered.</li>
+            <li>Update the check mark immediately when you select a target language.</li>
+            <li>Open the translation session history first and load the list in the background.</li>
         </ul>
     """.trimIndent()
     nativeVariants {
