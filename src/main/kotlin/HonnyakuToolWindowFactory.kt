@@ -408,7 +408,7 @@ class HonnyakuTranslationPanel(
         loadingStatus.isVisible = pending > 0 || errors.isNotEmpty() || waitingForResponse || needsInstructionSupport
         loadingIcon.isVisible = pending > 0
         if (pending > 0 && isShowing) loadingIcon.resume() else loadingIcon.suspend()
-        loadingLabel.text = if (pending > 0) "Translating $pending line${if (pending == 1) "" else "s"}…"
+        loadingLabel.text = if (pending > 0) "Translating $pending block${if (pending == 1) "" else "s"}…"
             else if (needsInstructionSupport) "Update the Honnyaku server to use translation instructions."
             else if (waitingForResponse) {
                 if (runningServer != null &&
