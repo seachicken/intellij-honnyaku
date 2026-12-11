@@ -1,16 +1,24 @@
 package com.intellij.air.thread.view
 
 import com.intellij.openapi.application.WriteIntentReadAction
+import com.intellij.openapi.components.service
+import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.testFramework.EdtTestUtil
 import com.intellij.testFramework.LightVirtualFile
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import honnyaku.AirCodexTranslationSource
 import honnyaku.TranslationSource
+import honnyaku.TranslationSources
 import honnyaku.airCodexThreadId
 import honnyaku.isWholeDocumentTranslation
+import java.lang.reflect.Proxy
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.swing.JPanel
 
 class AirCodexTranslationSourceTest : BasePlatformTestCase() {
     override fun runInDispatchThread() = false
@@ -26,6 +34,14 @@ class AirCodexTranslationSourceTest : BasePlatformTestCase() {
             assertNull(airCodexThreadId(AgentThreadViewVirtualFile(id, "claude")))
             assertNull(airCodexThreadId(AgentThreadViewVirtualFile("pending:123")))
             assertNull(airCodexThreadId(LightVirtualFile("$id.txt")))
+        }
+    }
+
+    fun testAirSessionIdUsesTheNewGetterAndUnwrapsOnlyCodexIds() {
+        onEdt {
+            assertEquals(id, airCodexThreadId(AgentThreadViewVirtualFile(otherId, sessionId = AgentSessionId(id))))
+            assertNull(airCodexThreadId(AgentThreadViewVirtualFile("", "claude", AgentSessionId(id))))
+            assertNull(airCodexThreadId(AgentThreadViewVirtualFile("", sessionId = AgentSessionId("pending:123"))))
         }
     }
 
@@ -96,10 +112,87 @@ class AirCodexTranslationSourceTest : BasePlatformTestCase() {
             assertNull(bridge.current)
         }
     }
+
+    fun testSwitchingWhileAReadIsPendingUsesTheNewTabAndReusesOpenSnapshots() {
+        val firstTab = AgentThreadViewVirtualFile(id)
+        val secondTab = AgentThreadViewVirtualFile(otherId)
+        val firstReadStarted = CountDownLatch(1)
+        val finishFirstRead = CountDownLatch(1)
+        val blockNextFirstRead = AtomicBoolean()
+        val updates = LinkedBlockingQueue<Update>()
+        lateinit var bridge: AirCodexTranslationSource
+        try {
+            onEdt {
+                bridge = AirCodexTranslationSource(project, testRootDisposable, {
+                    bridge.current?.let { updates.add(Update(it, it.document.text)) }
+                }, readResponses = { thread ->
+                    when {
+                        thread == otherId -> listOf("Other thread")
+                        blockNextFirstRead.compareAndSet(true, false) -> {
+                            firstReadStarted.countDown()
+                            finishFirstRead.await()
+                            listOf("Obsolete response")
+                        }
+                        else -> listOf("First thread")
+                    }
+                })
+                FileEditorManager.getInstance(project).openFile(firstTab, true)
+                bridge.setActive(true)
+            }
+            val first = awaitText(updates, "First thread")
+            blockNextFirstRead.set(true)
+            assertTrue(firstReadStarted.await(15, TimeUnit.SECONDS))
+            onEdt { FileEditorManager.getInstance(project).openFile(secondTab, true) }
+            awaitText(updates, "Other thread")
+            onEdt { FileEditorManager.getInstance(project).openFile(firstTab, true) }
+            val restored = awaitText(updates, "First thread")
+            assertSame(first.document, restored.document)
+            assertEquals(first.snapshotVersion, restored.snapshotVersion)
+            finishFirstRead.countDown()
+            assertNull(updates.poll(1_500, TimeUnit.MILLISECONDS))
+        } finally {
+            finishFirstRead.countDown()
+        }
+    }
+
+    fun testSelectingAirTakesPrecedenceOverAVisibleDiff() {
+        onEdt {
+            val diffComponent = object : JPanel() {
+                override fun isShowing() = true
+            }
+            val diffEditor = Proxy.newProxyInstance(Editor::class.java.classLoader, arrayOf(Editor::class.java)) { _, method, _ ->
+                when (method.name) {
+                    "getComponent" -> diffComponent
+                    "isDisposed" -> false
+                    else -> error("Unexpected editor method ${method.name}")
+                }
+            } as Editor
+            val diff = TranslationSource(
+                diffEditor, EditorFactory.getInstance().createDocument("Diff"), LightVirtualFile("diff.txt"), isDiff = true,
+            )
+            val sources = project.service<TranslationSources>()
+            sources.register(testRootDisposable, diff)
+            assertSame(diff, sources.current)
+            FileEditorManager.getInstance(project).openFile(AgentThreadViewVirtualFile(id), true)
+            sources.setActive(true)
+            try {
+                assertEquals("honnyaku-air:///codex/$id.txt", sources.current?.uri)
+            } finally {
+                sources.setActive(false)
+            }
+        }
+    }
 }
 
 // The production adapter recognizes Air tabs by their fully qualified JVM class name.
-internal class AgentThreadViewVirtualFile(private val thread: String, private val agent: String = "codex") : LightVirtualFile("Air session") {
+internal class AgentThreadViewVirtualFile(
+    private val thread: String,
+    private val agent: String = "codex",
+    private val sessionId: AgentSessionId? = null,
+) : LightVirtualFile("Air session") {
     fun `getAgentId-KdGbIeA`(): String = agent
     fun getThreadId(): String = thread
+    fun getAgentSessionId(): AgentSessionId? = sessionId
 }
+
+internal class AgentSessionId(val value: String)

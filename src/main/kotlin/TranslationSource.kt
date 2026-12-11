@@ -56,7 +56,11 @@ internal fun TranslationPreferences.previewLanguage(source: TranslationSource?):
 internal class TranslationSources(private val project: Project) : Disposable {
     private val diffs = mutableListOf<TranslationSource>()
     private val listeners = mutableListOf<() -> Unit>()
-    private val air = AirCodexTranslationSource(project, this, ::changed)
+    private val air = AirCodexTranslationSource(
+        project, this, ::changed,
+        selectionChanged = { project.service<TranslationSessionController>().airSelectionChanged(it) },
+        canRead = { project.service<TranslationSessionController>().canReadAirResponses() },
+    )
 
     fun setActive(active: Boolean) { air.setActive(active) }
 
@@ -66,8 +70,8 @@ internal class TranslationSources(private val project: Project) : Disposable {
     }
 
     val current: TranslationSource?
-        get() = diffs.lastOrNull { it.editor?.let { editor -> !editor.isDisposed && editor.component.isShowing } == true }
-            ?: air.current
+        get() = air.current
+            ?: diffs.lastOrNull { it.editor?.let { editor -> !editor.isDisposed && editor.component.isShowing } == true }
             ?: FileEditorManager.getInstance(project).selectedTextEditor?.let { editor ->
                 realTranslationSource(project, editor)
             }

@@ -45,7 +45,11 @@ class TranslationSessionController(private val project: Project) : Disposable {
     private data class Attempt(val server: LspServer, val params: VisibleTranslationParams)
     private var lastAttempt: Attempt? = null
     private val retries = TranslationRetryBudget<Attempt>()
-    private class Request(val server: LspServer, val cancelled: () -> Unit = {})
+    private class Request(
+        val server: LspServer,
+        val document: Document? = null,
+        val cancelled: () -> Unit = {},
+    )
     private var activeRequest: Request? = null
     private data class InstructionRequest(val viewport: TranslationViewport, val stamp: Long)
     private var pendingInstructionRequest: InstructionRequest? = null
@@ -71,10 +75,7 @@ class TranslationSessionController(private val project: Project) : Disposable {
                 if (!project.isDisposed) project.service<HonnyakuSettings>().viewModel.clearActivity()
             }
             // Cancel inference immediately, including the child Codex process.
-            synchronized(processes) {
-                processes.forEach { it.destroyProcess() }
-                processes.clear()
-            }
+            stopProcesses()
             if (!project.isDisposed) {
                 LspServerManager.getInstance(project).stopServers(LanguageServerProvider::class.java)
             }
@@ -107,6 +108,26 @@ class TranslationSessionController(private val project: Project) : Disposable {
     fun syncVisibility() {
         visibility.update(ToolWindowManager.getInstance(project).getToolWindow("Honnyaku")?.isVisible == true)
         queueVisibleTranslation()
+    }
+
+    internal fun canReadAirResponses(): Boolean = activeRequest == null
+
+    internal fun airSelectionChanged(readWasPending: Boolean) {
+        if (!isVisible) return
+        releaseStoppedRequest()
+        val request = activeRequest
+        val document = request?.document
+        if (request != null && document == null) return // A cache clear must finish.
+        val current = project.service<TranslationSources>().current
+        val translatingPreviousSource = document != null && document !== current?.document
+        if (!readWasPending && !translatingPreviousSource) return
+
+        // The server processes requests serially. Stop its process to interrupt work for the old tab.
+        cancelActiveRequest()
+        val manager = LspServerManager.getInstance(project)
+        manager.stopServers(LanguageServerProvider::class.java)
+        stopProcesses()
+        manager.startServersIfNeeded(LanguageServerProvider::class.java)
     }
 
     fun queueVisibleTranslation(force: Boolean = false) {
@@ -221,7 +242,7 @@ class TranslationSessionController(private val project: Project) : Disposable {
         if (lastAttempt == attempt || !retries.canAttempt(attempt)) return
         lastAttempt = attempt.takeUnless { instructed != null }
         pendingInstructionRequest = null
-        val request = Request(server)
+        val request = Request(server, document)
         val manuallySynchronized = source.isResponse ||
             (source.isDiff && !FileEditorManager.getInstance(project).isFileOpen(file))
         val languageId = server.descriptor.getLanguageId(file)
@@ -286,7 +307,7 @@ class TranslationSessionController(private val project: Project) : Disposable {
             queueVisibleTranslation()
             return
         }
-        val request = Request(server, completed)
+        val request = Request(server, cancelled = completed)
         activeRequest = request
         viewportTimer.stop()
         ApplicationManager.getApplication().executeOnPooledThread {
@@ -334,6 +355,13 @@ class TranslationSessionController(private val project: Project) : Disposable {
         synchronized(processes) {
             processes.removeAll { it.isProcessTerminated }
             if (isVisible) processes.add(process) else process.destroyProcess()
+        }
+    }
+
+    private fun stopProcesses() {
+        synchronized(processes) {
+            processes.forEach { it.destroyProcess() }
+            processes.clear()
         }
     }
 
