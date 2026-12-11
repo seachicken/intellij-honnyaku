@@ -75,10 +75,10 @@ intellijPlatform {
     }
     pluginConfiguration.ideaVersion.sinceBuild = "261"
     pluginConfiguration.changeNotes = """
-        <h2>UI Improvements</h2>
         <ul>
-            <li>Update the check mark immediately when you select a target language.</li>
-            <li>Open the translation session history first and load the list in the background.</li>
+            <li>Restore Codex response translation in Air 263.8311.230.</li>
+            <li>Prioritize the active Air tab and show previously loaded responses immediately when you return to an open tab.</li>
+            <li>Count blocks in the translation progress message.</li>
         </ul>
     """.trimIndent()
     nativeVariants {
