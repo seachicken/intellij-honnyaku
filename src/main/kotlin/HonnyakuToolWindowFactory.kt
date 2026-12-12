@@ -472,9 +472,15 @@ class HonnyakuTranslationPanel(
             return
         }
         val source = project.service<TranslationSources>().current ?: return
-        if (editor !== source.editor || source.document !== sourceDocument) return
-        syncFontSize(editor)
+        if (editor !== source.editor) return
         previewScrolledManually = false
+        if (source.document !== sourceDocument) {
+            // A scroll can arrive after the editor selection changes and before the preview refreshes.
+            viewModel.selectedUri = source.uri
+            refreshSelectedFile()
+            return
+        }
+        syncFontSize(editor)
         // Match the line at the preview viewport's physical top, including variable-height headers.
         val sourceY = SwingUtilities.convertPoint(
             viewer.contentComponent, Point(0, viewer.scrollingModel.visibleArea.y), editor.contentComponent,
