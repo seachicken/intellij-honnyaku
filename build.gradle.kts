@@ -76,9 +76,7 @@ intellijPlatform {
     pluginConfiguration.ideaVersion.sinceBuild = "261"
     pluginConfiguration.changeNotes = """
         <ul>
-            <li>Restore Codex response translation in Air 263.8311.230.</li>
-            <li>Prioritize the active Air tab and show previously loaded responses immediately when you return to an open tab.</li>
-            <li>Count blocks in the translation progress message.</li>
+            <li>Fix translation preview scrolling after switching from an Air session to a Markdown file.</li>
         </ul>
     """.trimIndent()
     nativeVariants {
