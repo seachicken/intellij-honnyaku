@@ -109,7 +109,7 @@ class HonnyakuSettingsTest {
     }
 
     @Test fun `unsupported cached languages are ignored while supported results remain`() {
-        val storage = TranslationHistory()
+        val storage = CachedTranslations()
         val valid = result()
         storage.save(listOf(valid.copy(targetLanguage = "Chinese"), valid,
             valid.copy(targetLanguage = "unsupported")))
@@ -120,28 +120,14 @@ class HonnyakuSettingsTest {
     private fun result(restored: Boolean = false) = TranslationUpdate(uri, 1, "en",
         listOf(ParagraphTranslation("原文", "Text", null)), restored = restored)
 
-    @Test fun `saving translations and usage preserves both in the same state`() {
-        val storage = TranslationHistory()
-        val session = TranslationUsageSession("first", uri, "model", "en", 1, TranslationTokenUsage(totalTokens = 100))
-        storage.save(listOf(result()))
-        storage.saveUsage(listOf(session))
-        storage.save(listOf(result().copy(version = 2)))
-        val restored = TranslationHistory()
-        restored.loadState(storage.state.copy())
-        assertEquals(2, restored.read().single().version)
-        assertEquals(listOf(session), restored.readUsage())
-        restored.saveUsage(listOf(session.copy(usage = TranslationTokenUsage(totalTokens = 200))))
-        assertEquals(2, restored.read().single().version)
-        assertEquals(200L, restored.readUsage().single().usage.totalTokens)
-    }
-
-    @Test fun `existing translation-only state restores with empty usage`() {
-        val storage = TranslationHistory()
-        storage.save(listOf(result()))
-        val restored = TranslationHistory()
-        restored.loadState(TranslationHistory.HistoryState(storage.state.results))
-        assertEquals(listOf(result()), restored.read())
-        assertTrue(restored.readUsage().isEmpty())
+    @Test fun `cache keeps recent results within its UTF-8 byte limit`() {
+        val cache = CachedTranslations()
+        val old = result().copy(translations = listOf(ParagraphTranslation("原文", "訳".repeat(800_000), null)))
+        val recent = old.copy(version = 2)
+        val oversized = old.copy(translations = listOf(ParagraphTranslation("原文", "訳".repeat(1_500_000), null)))
+        cache.save(listOf(old, recent, oversized))
+        assertEquals(listOf(recent), cache.read())
+        assertTrue(cache.state.results.toByteArray().size <= 4 * 1024 * 1024)
     }
 
     @Test fun `invalid usage storage does not prevent opening the project`() {

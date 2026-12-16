@@ -113,10 +113,11 @@ class HonnyakuSettings(private val project: Project) : PersistentStateComponent<
     internal fun matchesInstructions(update: TranslationUpdate): Boolean =
         update.instructionKey == instructionKey(instructions(update.uri))
 
+    private val cache = project.service<CachedTranslations>()
     private val history = project.service<TranslationHistory>()
     val viewModel = HonnyakuViewModel(
-        history.read(),
-        history::save,
+        cache.read(),
+        cache::save,
         history.readUsage(),
         history::saveUsage,
     ).apply { selectedFileUri()?.let { selectedUri = it } }
@@ -148,19 +149,50 @@ internal fun instructionKey(instructions: String): String? = instructions.takeIf
 internal fun translationModelOptions(model: String): Map<String, String> =
     model.trim().takeIf { it.isNotEmpty() }?.let { mapOf("model" to it) } ?: emptyMap()
 
-/** Project-local translation cache and usage history. Only translation results seed the server cache. */
+@Service(Service.Level.PROJECT)
+@State(name = "HonnyakuCachedTranslations", storages = [Storage(StoragePathMacros.CACHE_FILE)])
+class CachedTranslations : PersistentStateComponent<CachedTranslations.CacheState> {
+    data class CacheState(var results: String = "[]")
+
+    private val gson = Gson()
+    @Volatile private var cacheState = CacheState()
+
+    override fun getState() = cacheState
+    override fun loadState(state: CacheState) { cacheState = state }
+
+    fun save(results: List<TranslationUpdate>) {
+        val newestFirst = mutableListOf<String>()
+        var remainingBytes = MAX_JSON_BYTES - 2 // Array brackets.
+        for (result in results.asReversed()) {
+            val json = gson.toJson(result)
+            val resultBytes = json.toByteArray().size
+            if (resultBytes > MAX_JSON_BYTES - 2) continue
+            val bytes = resultBytes + if (newestFirst.isEmpty()) 0 else 1
+            if (bytes > remainingBytes) break
+            newestFirst.add(json)
+            remainingBytes -= bytes
+        }
+        cacheState = CacheState(newestFirst.asReversed().joinToString(",", "[", "]"))
+    }
+
+    fun read(): List<TranslationUpdate> = runCatching {
+        gson.fromJson(cacheState.results, Array<TranslationUpdate>::class.java)
+            ?.filter { languageOption(it.targetLanguage) != null }.orEmpty()
+    }.getOrDefault(emptyList())
+
+    private companion object {
+        const val MAX_JSON_BYTES = 4 * 1024 * 1024
+    }
+}
+
 @Service(Service.Level.PROJECT)
 @State(name = "HonnyakuTranslationHistory", storages = [Storage(StoragePathMacros.WORKSPACE_FILE)])
 class TranslationHistory : PersistentStateComponent<TranslationHistory.HistoryState> {
-    data class HistoryState(var results: String = "[]", var sessions: String = "[]")
+    data class HistoryState(var sessions: String = "[]")
     @Volatile private var historyState = HistoryState()
     override fun getState() = historyState
     override fun loadState(state: HistoryState) { historyState = state }
-    fun save(results: List<TranslationUpdate>) { historyState = historyState.copy(results = Gson().toJson(results)) }
-    fun read(): List<TranslationUpdate> = runCatching {
-        Gson().fromJson(historyState.results, Array<TranslationUpdate>::class.java)
-            ?.filter { languageOption(it.targetLanguage) != null }.orEmpty()
-    }.getOrDefault(emptyList())
+
     fun saveUsage(sessions: List<TranslationUsageSession>) {
         historyState = historyState.copy(sessions = Gson().toJson(sessions))
     }

@@ -61,7 +61,7 @@ internal class HonnyakuServerDescriptor(project: Project) : ProjectWideLspServer
         val preferences = settings.preferences
         return translationInitializationOptions(
             preferences.model,
-            project.service<TranslationHistory>().read().filter(settings::matchesInstructions),
+            project.service<CachedTranslations>().read().filter(settings::matchesInstructions),
             preferences.previewLanguage(project.service<TranslationSources>().current),
         )
     }

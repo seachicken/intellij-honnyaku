@@ -93,11 +93,11 @@ class HonnyakuViewModelTest {
     @Test
     fun `IntelliJ persists results and seeds a restarted server without runtime usage`() {
         val result = translation(a, "line one\n<text> & 日本語")
-        val storage = TranslationHistory()
+        val storage = CachedTranslations()
         val model = HonnyakuViewModel(saveHistory = storage::save)
         model.receiveUsage(TokenUsageUpdate(totalTokens = 100))
         model.receiveTranslation(result)
-        val reloadedStorage = TranslationHistory()
+        val reloadedStorage = CachedTranslations()
         reloadedStorage.loadState(storage.state.copy())
         val restored = HonnyakuViewModel(reloadedStorage.read(), reloadedStorage::save)
         assertEquals(listOf(result), restored.history(a))
@@ -115,7 +115,7 @@ class HonnyakuViewModelTest {
 
     @Test
     fun `progress and usage changes are not persisted as translation results`() {
-        val storage = TranslationHistory()
+        val storage = CachedTranslations()
         val model = HonnyakuViewModel(saveHistory = storage::save)
         val result = translation(a)
         model.receiveTranslation(result.copy(pending = true))
@@ -132,9 +132,9 @@ class HonnyakuViewModelTest {
     }
 
     @Test
-    fun `invalid workspace cache does not prevent opening translations`() {
-        val storage = TranslationHistory()
-        storage.loadState(TranslationHistory.HistoryState("broken json"))
+    fun `invalid translation cache does not prevent opening translations`() {
+        val storage = CachedTranslations()
+        storage.loadState(CachedTranslations.CacheState("broken json"))
         assertTrue(storage.read().isEmpty())
     }
 
@@ -196,7 +196,8 @@ class HonnyakuViewModelTest {
 
     @Test fun `cache deletion removes only selected file and language and retains usage after reload`() {
         val storage = TranslationHistory()
-        val model = HonnyakuViewModel(saveHistory = storage::save, saveSessions = storage::saveUsage)
+        val cache = CachedTranslations()
+        val model = HonnyakuViewModel(saveHistory = cache::save, saveSessions = storage::saveUsage)
         val english = translation(a)
         val french = translation(a, "fr").copy(targetLanguage = "fr")
         val otherFile = translation(b)
@@ -210,7 +211,7 @@ class HonnyakuViewModelTest {
         assertEquals(listOf(otherFile), model.history(b))
         model.clearTranslationCache(a, "en")
         assertNull(model.translation(a))
-        val restored = HonnyakuViewModel(storage.read(), restoredSessions = storage.readUsage())
+        val restored = HonnyakuViewModel(cache.read(), restoredSessions = storage.readUsage())
         assertTrue(restored.history(a).isEmpty())
         assertEquals(listOf(otherFile), restored.history(b))
         assertEquals(100L, restored.usage(a)?.totalTokens)
@@ -219,7 +220,7 @@ class HonnyakuViewModelTest {
     }
 
     @Test fun `instruction changes drop all languages and discard late results for the previous instruction`() {
-        val storage = TranslationHistory()
+        val storage = CachedTranslations()
         val english = translation(a)
         val french = translation(a).copy(targetLanguage = "fr")
         val otherFile = translation(b)
