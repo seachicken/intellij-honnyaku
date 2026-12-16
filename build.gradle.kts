@@ -76,7 +76,7 @@ intellijPlatform {
     pluginConfiguration.ideaVersion.sinceBuild = "261"
     pluginConfiguration.changeNotes = """
         <ul>
-            <li>Fix translation preview scrolling after switching from an Air session to a Markdown file.</li>
+            <li>Store recent translations in the IDE cache to keep the project workspace file smaller.</li>
         </ul>
     """.trimIndent()
     nativeVariants {
