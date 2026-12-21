@@ -12,6 +12,29 @@ class TranslationLanguageControlsTest : BasePlatformTestCase() {
     private fun event(action: AnAction) =
         AnActionEvent.createFromAnAction(action, null, "test", DataContext.EMPTY_CONTEXT)
 
+    fun testUnavailableModelFallsBackOnlyWhenCodexReportsACompatibleModel() {
+        val preferences = TranslationPreferences(
+            HonnyakuPreferences.SettingsState(model = "saved"), HonnyakuSettings.SettingsState(),
+        )
+        var restarts = 0
+        val panel = TranslationModelPanel(preferences) { restarts++ }
+        panel.updateCatalog(TranslationModelCatalog(error = "Codex unavailable"))
+        panel.updateCatalog(TranslationModelCatalog(models = listOf(AvailableTranslationModel("high-only"))))
+        assertEquals("saved", preferences.model)
+        assertEquals(0, restarts)
+
+        val low = listOf(ReasoningEffortOption("low"))
+        val fallback = AvailableTranslationModel("fallback", supportedReasoningEfforts = low)
+        val default = AvailableTranslationModel("default", isDefault = true, supportedReasoningEfforts = low)
+        panel.updateCatalog(TranslationModelCatalog(models = listOf(fallback, default)))
+        assertEquals("default", preferences.model)
+        assertEquals(1, restarts)
+
+        panel.updateCatalog(TranslationModelCatalog(models = listOf(default.copy(isDefault = false), fallback.copy(isDefault = true))))
+        assertEquals("default", preferences.model)
+        assertEquals(1, restarts)
+    }
+
     fun testTitleMenuReflectsAutomaticAndExplicitLanguage() {
         val settings = TranslationPreferences(HonnyakuPreferences.SettingsState(), HonnyakuSettings.SettingsState()) { "file:/sample.md" }
         settings.targetLanguage = "Auto"

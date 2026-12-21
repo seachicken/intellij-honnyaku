@@ -132,6 +132,7 @@ class HonnyakuTranslationPanel(
     private val loadingIcon = AsyncProcessIcon("Translation").apply { suspend() }
     private var translationErrorDetails = ""
     private val loadingLabel = JBLabel().apply {
+        putClientProperty("html.disable", true)
         addMouseListener(object : java.awt.event.MouseAdapter() {
             override fun mouseClicked(event: java.awt.event.MouseEvent) {
                 if (translationErrorDetails.isNotBlank()) {
@@ -383,8 +384,6 @@ class HonnyakuTranslationPanel(
         val instructionsKey = instructionKey(instructions)
         languageControls.updateInstructions(matchingSource != null && sourceDocument?.textLength?.let { it > 0 } == true,
             instructions.isNotEmpty())
-        languageControls.updateCacheAction(language, !clearingCache && viewModel.pendingCount(uri) == 0 && sourceDocument != null &&
-            viewModel.history(uri).any { it.targetLanguage == language })
         projection = translationDocument(sourceDocument?.text.orEmpty(), viewModel.previewTranslations(uri).filter {
             it.targetLanguage == language && it.instructionKey == instructionsKey
         })
@@ -395,9 +394,20 @@ class HonnyakuTranslationPanel(
             projection.displayOffset(it.start) to projection.displayOffset(it.end)
         })
         val pending = viewModel.pendingCount(uri)
-        val errors = viewModel.translation(uri)
+        val blockErrors = viewModel.translation(uri)
             ?.takeIf { it.targetLanguage == language && it.instructionKey == instructionsKey }
-            ?.translations.orEmpty().mapNotNull { it.error }
+            ?.translations.orEmpty().mapNotNull { it.error?.takeIf(String::isNotBlank) }
+        val requestError = viewModel.requestFailure(uri)
+        val airReadError = if (matchingSource?.isResponse == true)
+            project.service<TranslationSources>().airReadFailure else null
+        val catalogError = viewModel.modelCatalog?.error
+        val errors = (listOfNotNull(requestError, airReadError) + blockErrors + listOfNotNull(catalogError)).distinct()
+        val noCompatibleModels = viewModel.modelCatalog?.let { catalog ->
+            catalog.error == null && catalog.models.none { it.supportsLow() }
+        } == true
+        languageControls.updateCacheAction(language, !clearingCache && pending == 0 && source.isNotEmpty() &&
+            (requestError != null || blockErrors.isNotEmpty() || catalogError != null ||
+                viewModel.history(uri).any { it.targetLanguage == language }))
         val waitingForResponse = matchingSource?.isResponse == true && sourceDocument?.textLength == 0
         val runningServer = if (waitingForResponse || instructions.isNotEmpty()) {
             LspServerManager.getInstance(project).getServersForProvider(LanguageServerProvider::class.java)
@@ -405,22 +415,39 @@ class HonnyakuTranslationPanel(
         } else null
         val needsInstructionSupport = instructions.isNotEmpty() && runningServer != null &&
             !supportsCapability(runningServer.initializeResult?.capabilities?.experimental, "honnyakuTranslationInstructions")
-        loadingStatus.isVisible = pending > 0 || errors.isNotEmpty() || waitingForResponse || needsInstructionSupport
+        loadingStatus.isVisible = pending > 0 || errors.isNotEmpty() || waitingForResponse ||
+            needsInstructionSupport || noCompatibleModels
         loadingIcon.isVisible = pending > 0
         if (pending > 0 && isShowing) loadingIcon.resume() else loadingIcon.suspend()
         loadingLabel.text = if (pending > 0) "Translating $pending block${if (pending == 1) "" else "s"}…"
             else if (needsInstructionSupport) "Update the Honnyaku server to use translation instructions."
+            else if (noCompatibleModels) "Codex reports no models that support low reasoning."
+            else if (errors.isNotEmpty()) {
+                val action = when {
+                    requestError != null -> "Translation request failed"
+                    airReadError != null -> "Could not read the Codex response"
+                    catalogError != null -> "Could not load translation models"
+                    else -> "Translation failed"
+                }
+                val reason = (requestError ?: airReadError ?: catalogError ?: errors.first())
+                    .lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().trim()
+                "$action: ${reason.take(120)}${if (reason.length > 120) "…" else ""}"
+            }
             else if (waitingForResponse) {
                 if (runningServer != null &&
                     !supportsCapability(runningServer.initializeResult?.capabilities?.experimental, "honnyakuThreadResponses")) {
                     "Update the Honnyaku server to translate Codex responses."
                 } else "Waiting for a Codex response…"
-            } else "Translation failed · Click to copy error"
+            } else ""
         translationErrorDetails = if (pending > 0) "" else errors.distinct().joinToString("\n")
         loadingLabel.cursor = java.awt.Cursor.getPredefinedCursor(
             if (translationErrorDetails.isNotBlank()) java.awt.Cursor.HAND_CURSOR else java.awt.Cursor.DEFAULT_CURSOR,
         )
-        loadingLabel.toolTipText = if (pending > 0) "Translating…" else translationErrorDetails
+        loadingLabel.toolTipText = when {
+            pending > 0 -> "Translating…"
+            translationErrorDetails.isNotBlank() -> "Click to copy error details"
+            else -> null
+        }
         if (editor != null && !previewScrolledManually) syncWithEditor(editor)
         if (matchingSource?.isResponse == true && (previewTextChanged || !previewScrolledManually)) {
             previewScrolledManually = false
@@ -769,10 +796,12 @@ internal class TranslationModelPanel(
     fun updateCatalog(value: TranslationModelCatalog?) {
         if (catalog == value) return
         catalog = value
-        val models = value?.models.orEmpty().filter { it.supportsLow() }.distinctBy { it.model }
+        val models = if (value?.error == null) {
+            value?.models.orEmpty().filter { it.supportsLow() && it.model.isNotBlank() }.distinctBy { it.model }
+        } else emptyList()
         val previous = settings.model
-        val selected = if (previous.isNotEmpty()) previous
-            else (models.firstOrNull { it.isDefault } ?: models.firstOrNull())?.model.orEmpty()
+        val selected = if (models.isEmpty() || models.any { it.model == previous }) previous
+            else (models.firstOrNull { it.isDefault } ?: models.first()).model
         updating = true
         try {
             selector.removeAllItems()
@@ -782,6 +811,7 @@ internal class TranslationModelPanel(
             selector.selectedItem = selected
             selector.isEnabled = models.isNotEmpty()
             settings.model = selected
+            if (selected != previous) reasoningEffort = null
         } finally { updating = false }
         refreshPresentation()
         if (selected != previous) onChange()

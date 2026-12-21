@@ -63,6 +63,7 @@ internal class TranslationSources(private val project: Project) : Disposable {
     )
 
     fun setActive(active: Boolean) { air.setActive(active) }
+    val airReadFailure: String? get() = air.currentReadFailure
 
     fun subscribe(parent: Disposable, listener: () -> Unit) {
         listeners.add(listener)

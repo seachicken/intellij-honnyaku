@@ -251,14 +251,14 @@ class TranslationSessionController(private val project: Project) : Disposable {
         // Only one request is outstanding. Once it completes, recompute the viewport
         // rather than draining a queue of positions passed during a fast scroll.
         ApplicationManager.getApplication().executeOnPooledThread {
-            var failed = false
+            var failure: Exception? = null
             try {
                 translateSnapshot(server, params, manuallySynchronized, languageId) {
                     if (source.isResponse) document.modificationStamp == snapshotStamp
                     else server.getDocumentVersion(document) == params.textDocument.version
                 }
             } catch (exception: Exception) {
-                failed = true
+                failure = exception
                 if (!project.isDisposed && server.state == LspServerState.Running) {
                     Logger.getInstance(TranslationSessionController::class.java)
                         .warn("Visible translation failed", exception)
@@ -268,11 +268,14 @@ class TranslationSessionController(private val project: Project) : Disposable {
                     // A stopped server's completion must not finish a newer server's request.
                     if (activeRequest !== request) return@invokeLater
                     activeRequest = null
-                    if (failed && lastAttempt == attempt) {
+                    if (failure != null && lastAttempt == attempt) {
                         lastAttempt = null
                         retries.recordFailure(attempt)
                     }
                     if (!project.isDisposed) {
+                        project.service<HonnyakuSettings>().viewModel.finishTranslationRequest(
+                            params.textDocument.uri, params.textDocument.version, failure?.let(::translationFailureDetails),
+                        )
                         queueVisibleTranslation()
                     }
                 }
@@ -313,8 +316,8 @@ class TranslationSessionController(private val project: Project) : Disposable {
         ApplicationManager.getApplication().executeOnPooledThread {
             var failure: Exception? = null
             try {
-                server.sendRequestSync(150_000) {
-                    (it as HonnyakuLanguageServer).clearTranslationCache(ClearTranslationCacheParams(uri, language))
+                server.sendHonnyakuRequest {
+                    it.clearTranslationCache(ClearTranslationCacheParams(uri, language))
                 }
             } catch (exception: Exception) { failure = exception }
             ApplicationManager.getApplication().invokeLater {
@@ -326,7 +329,7 @@ class TranslationSessionController(private val project: Project) : Disposable {
                     } else {
                         NotificationGroupManager.getInstance().getNotificationGroup("Honnyaku")
                             .createNotification("Could not clear translation cache",
-                                failure?.message ?: "Please try again.",
+                                translationFailureDetails(failure),
                                 NotificationType.ERROR).notify(project)
                     }
                     completed()
@@ -472,16 +475,15 @@ internal fun translateSnapshot(
     languageId: String,
     snapshotIsCurrent: () -> Boolean = { true },
 ) {
-    // The platform may consume RPC errors instead of throwing them to this caller.
     // Register each externally managed snapshot before requesting its translation.
     if (manuallySynchronized && !snapshotIsCurrent()) return
-    server.sendRequestSync(150_000) {
+    server.sendHonnyakuRequest {
         if (manuallySynchronized) {
             val doc = params.textDocument
             it.textDocumentService.didOpen(
                 DidOpenTextDocumentParams(TextDocumentItem(doc.uri, languageId, doc.version, doc.text)),
             )
         }
-        (it as HonnyakuLanguageServer).translateVisible(params)
+        it.translateVisible(params)
     }
 }

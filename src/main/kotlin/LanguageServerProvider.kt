@@ -17,6 +17,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.SystemInfo
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.lsp.api.Lsp4jClient
+import com.intellij.platform.lsp.api.LspServer
 import com.intellij.platform.lsp.api.LspServerListener
 import com.intellij.platform.lsp.api.LspServerManager
 import com.intellij.platform.lsp.api.LspServerNotificationsHandler
@@ -26,6 +27,9 @@ import java.nio.file.Files
 import java.text.NumberFormat
 import java.util.Locale
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionException
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeoutException
 import org.eclipse.lsp4j.InitializeResult
 import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.jsonrpc.services.JsonNotification
@@ -99,8 +103,9 @@ internal class HonnyakuServerDescriptor(project: Project) : ProjectWideLspServer
     override fun isSupportedFile(file: VirtualFile): Boolean = isTranslationFile(file)
 
     override fun startServerProcess(): OSProcessHandler {
-        check(project.service<TranslationSessionController>().isVisible) { "Open Honnyaku to enable translation" }
-        return super.startServerProcess().also { project.service<TranslationSessionController>().track(it) }
+        val session = project.service<TranslationSessionController>()
+        // IntelliJ can start a queued process after the tool window closes.
+        return super.startServerProcess().also(session::track)
     }
 
     override fun getLanguageId(file: VirtualFile): String =
@@ -135,6 +140,25 @@ interface HonnyakuLanguageServer : LanguageServer {
 
     @JsonRequest("honnyaku/translateVisible")
     fun translateVisible(params: VisibleTranslationParams): CompletableFuture<Any?>
+}
+
+internal fun <T> LspServer.sendHonnyakuRequest(request: (HonnyakuLanguageServer) -> CompletableFuture<T>): T {
+    // Keep an RPC error or a successful JSON null distinct from the platform's missing result.
+    val result = sendRequestSync(150_000) { remote ->
+        request(remote as HonnyakuLanguageServer).handle { value, failure ->
+            if (failure == null) Result.success(value) else Result.failure(failure)
+        }
+    } ?: throw TimeoutException("No response from the Honnyaku server. Restart Honnyaku and try again.")
+    return result.getOrThrow()
+}
+
+internal fun translationFailureDetails(failure: Throwable): String {
+    val cause = when (failure) {
+        is CompletionException, is ExecutionException -> failure.cause ?: failure
+        else -> failure
+    }
+    return if (cause !== failure) translationFailureDetails(cause)
+    else cause.message?.takeIf { it.isNotBlank() } ?: cause.javaClass.simpleName
 }
 
 data class ThreadResponsesParams(val threadId: String)

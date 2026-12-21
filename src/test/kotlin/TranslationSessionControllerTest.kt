@@ -102,7 +102,7 @@ class TranslationSessionControllerTest : BasePlatformTestCase() {
 
     private val params = VisibleTranslationParams(VisibleTranslationDocument("file:///source.txt", 3, "edited"), 0, 1)
 
-    private fun server(events: MutableList<String>, errorCode: Int? = null): LspServer {
+    private fun server(events: MutableList<String>, errorCode: Int? = null, noResponse: Boolean = false): LspServer {
         var first = true
         val documents = proxy<TextDocumentService> { name, args ->
             if (name == "didOpen") {
@@ -133,7 +133,7 @@ class TranslationSessionControllerTest : BasePlatformTestCase() {
             assertEquals("sendRequestSync", name)
             @Suppress("UNCHECKED_CAST")
             val request = args[1] as (LanguageServer) -> CompletableFuture<Any?>
-            request(remote).get()
+            if (noResponse) null else request(remote).get()
         }
     }
 
@@ -151,10 +151,18 @@ class TranslationSessionControllerTest : BasePlatformTestCase() {
 
     fun testNormalEditorFailuresDoNotReopenDocuments() {
         val events = mutableListOf<String>()
-        assertThrows(Exception::class.java) {
+        val failure = org.junit.Assert.assertThrows(ResponseErrorException::class.java) {
             translateSnapshot(server(events, -32801), params, false, "plaintext")
         }
+        assertEquals("failure", translationFailureDetails(failure))
         assertEquals(listOf("translate"), events)
+    }
+
+    fun testMissingPlatformResultIsNotAConfirmedTranslation() {
+        val events = mutableListOf<String>()
+        assertThrows(java.util.concurrent.TimeoutException::class.java) {
+            translateSnapshot(server(events, noResponse = true), params, false, "plaintext")
+        }
     }
 
     fun testAnEditBeforeTheRequestPreventsOpeningAnOutdatedDiffSnapshot() {

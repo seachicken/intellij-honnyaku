@@ -31,6 +31,8 @@ internal class AirCodexTranslationSource(
     private var pendingRead: (() -> List<String>?)? = null
     private var threadId: String? = null
     private var source: TranslationSource? = null
+    private var readFailure: String? = null
+    val currentReadFailure: String? get() = readFailure.takeIf { current != null }
     private val snapshots = mutableMapOf<String, TranslationSource>()
     private val timer = Timer(1_000) { refresh() }
 
@@ -53,6 +55,7 @@ internal class AirCodexTranslationSource(
         } else {
             timer.stop()
             pendingRead = null
+            readFailure = null
         }
     }
 
@@ -70,6 +73,7 @@ internal class AirCodexTranslationSource(
         if (selected != threadId) {
             val readWasPending = pendingRead != null
             pendingRead = null
+            readFailure = null
             threadId = selected
             val openThreads = FileEditorManager.getInstance(project).openFiles.mapNotNull(::airCodexThreadId).toSet()
             snapshots.keys.retainAll(openThreads)
@@ -92,15 +96,24 @@ internal class AirCodexTranslationSource(
             ?: threadResponsesRequest(project, selected) ?: return
         pendingRead = read
         ApplicationManager.getApplication().executeOnPooledThread {
-            val messages = try { read() } catch (_: Exception) { null }
+            var failure: String? = null
+            val messages = try { read() } catch (exception: Exception) {
+                failure = translationFailureDetails(exception)
+                null
+            }
             val text = messages?.joinToString("\n\n")
             ApplicationManager.getApplication().invokeLater({
                 if (pendingRead !== read) return@invokeLater
                 pendingRead = null
-                if (disposed || project.isDisposed || !active || text == null || messages == null) return@invokeLater
+                if (disposed || project.isDisposed || !active) return@invokeLater
                 WriteIntentReadAction.run {
                     if (selectedThreadId() != selected) return@run
-                    if (previous.document.text == text) return@run
+                    val failureChanged = readFailure != failure
+                    readFailure = failure
+                    if (text == null || messages == null || previous.document.text == text) {
+                        if (failureChanged) changed()
+                        return@run
+                    }
                     // Publish the new metadata before listeners see the document change.
                     val snapshot = previous.copy(
                         snapshotVersion = (previous.snapshotVersion ?: 0) + 1,
@@ -147,8 +160,8 @@ private fun threadResponsesRequest(project: Project, id: String): (() -> List<St
         .firstOrNull { it.state == LspServerState.Running } ?: return null
     if (!supportsCapability(server.initializeResult?.capabilities?.experimental, "honnyakuThreadResponses")) return null
     return {
-        server.sendRequestSync(150_000) {
-            (it as HonnyakuLanguageServer).readThreadResponses(ThreadResponsesParams(id))
+        server.sendHonnyakuRequest {
+            it.readThreadResponses(ThreadResponsesParams(id))
         }
     }
 }

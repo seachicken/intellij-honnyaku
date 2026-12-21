@@ -11,6 +11,7 @@ class HonnyakuViewModel(
 ) : Disposable {
     private val translations = mutableMapOf<URI, TranslationUpdate>()
     private val activity = TranslationActivity()
+    private var requestFailure: Pair<URI, String>? = null
     private val history = restored.toMutableList()
     init { restored.forEach { translations[key(it.uri)] = it } }
     private val ledger = TranslationUsageLedger(restoredSessions, saveSessions)
@@ -69,6 +70,19 @@ class HonnyakuViewModel(
     internal fun pendingBlocks(uri: String?, source: String): List<SourceBlock> =
         uri?.let { activity.pending(key(it).toString(), source) }.orEmpty()
     fun pendingCount(uri: String?): Int = uri?.let { activity.count(key(it).toString()) } ?: 0
+    internal fun requestFailure(uri: String?): String? =
+        requestFailure?.takeIf { uri != null && it.first == key(uri) }?.second
+
+    internal fun finishTranslationRequest(uri: String, version: Int, error: String?) {
+        val previous = requestFailure
+        requestFailure = error?.let { key(uri) to it }
+        if (error != null) {
+            activity.completed(key(uri).toString(), version)
+            discardPartialTranslations()
+        }
+        if (error != null || previous != requestFailure) changed()
+    }
+
     fun clearActivity() {
         activity.clear()
         discardPartialTranslations()
@@ -152,6 +166,7 @@ class HonnyakuViewModel(
     }
 
     fun resetRuntimeState() {
+        requestFailure = null
         activity.clear()
         discardPartialTranslations()
         pendingUsages.clear()
