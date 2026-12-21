@@ -76,7 +76,9 @@ intellijPlatform {
     pluginConfiguration.ideaVersion.sinceBuild = "261"
     pluginConfiguration.changeNotes = """
         <ul>
-            <li>Store recent translations in the IDE cache to keep the project workspace file smaller.</li>
+            <li>Automatically switch to an available Codex model that supports low reasoning when the saved model becomes unavailable.</li>
+            <li>Show clearer errors for file and Air translations, with details you can copy from the Honnyaku panel.</li>
+            <li>Fix an error that could occur when closing Honnyaku while the translation server was starting.</li>
         </ul>
     """.trimIndent()
     nativeVariants {
