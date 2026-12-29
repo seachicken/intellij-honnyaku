@@ -7,7 +7,7 @@ import org.jetbrains.changelog.markdownToHTML
 plugins {
     id("org.jetbrains.kotlin.jvm")
     id("org.jetbrains.intellij.platform")
-    id("org.jetbrains.changelog") version "2.5.0"
+    id("org.jetbrains.changelog") version "2.5.0" apply false
 }
 
 kotlin { jvmToolchain(21) }
@@ -74,13 +74,6 @@ intellijPlatform {
         channels = listOf(version.toString().substringAfter('-', "").substringBefore('.').ifEmpty { "default" })
     }
     pluginConfiguration.ideaVersion.sinceBuild = "261"
-    pluginConfiguration.changeNotes = """
-        <ul>
-            <li>Automatically switch to an available Codex model that supports low reasoning when the saved model becomes unavailable.</li>
-            <li>Show clearer errors for file and Air translations, with details you can copy from the Honnyaku panel.</li>
-            <li>Fix an error that could occur when closing Honnyaku while the translation server was starting.</li>
-        </ul>
-    """.trimIndent()
     nativeVariants {
         enabled = true
         linux.x86_64.from(layout.buildDirectory.dir("honnyaku/linux-x86_64"))
