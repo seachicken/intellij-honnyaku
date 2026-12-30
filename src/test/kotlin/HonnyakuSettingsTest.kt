@@ -5,21 +5,44 @@ import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
 
 class HonnyakuSettingsTest {
+    @get:Rule val folder = TemporaryFolder()
     private val sourceUri = "file:/sample.md"
-    @Test fun `translation preferences restore together without project state`() {
-        val preferences = HonnyakuPreferences()
-        preferences.state.apply {
-            model = "  chosen-model  "
-            preferredLanguage = "en"
-        }
-        val restored = HonnyakuPreferences()
-        restored.loadState(preferences.state.copy())
+    @Test fun `translation preferences are read directly from shared YAML`() {
+        val path = folder.root.toPath().resolve("config.yaml")
+        java.nio.file.Files.writeString(path, "# Shared settings\nmodel: '  chosen-model  '\npreferredLanguage: en\ntargetLanguage: Preferred\n")
+        val preferences = HonnyakuPreferences().apply { shared = SharedTranslationConfig(path) }
         assertEquals(HonnyakuPreferences.SettingsState(
             model = "chosen-model",
             preferredLanguage = "en",
-        ), restored.state)
+            targetLanguage = "Preferred",
+        ), preferences.state)
+        preferences.updateShared("model", "new-model")
+        assertEquals("new-model", preferences.state.model)
+        assertEquals("en", preferences.state.preferredLanguage)
+        assertTrue(java.nio.file.Files.readString(path).contains("model: new-model"))
+    }
+
+    @Test fun `shared target does not override project targets`() {
+        val path = folder.root.toPath().resolve("config.yaml")
+        val config = SharedTranslationConfig(path)
+        config.update("targetLanguage", "Preferred")
+        config.update("model", "saved-model")
+        config.update("preferredLanguage", "fr")
+        val preferences = HonnyakuPreferences().apply { shared = config }
+        assertEquals("saved-model", preferences.state.model)
+        assertEquals("fr", preferences.state.preferredLanguage)
+        assertEquals("Preferred", preferences.state.targetLanguage)
+        val project = HonnyakuSettings.SettingsState()
+        val view = TranslationPreferences(preferences.state, project) { sourceUri }
+        assertEquals("Preferred", view.targetLanguage)
+        assertEquals("fr", view.previewLanguage("English text"))
+        view.targetLanguage = "ja"
+        assertEquals("ja", view.targetLanguage)
+        assertEquals("Preferred", preferences.state.targetLanguage)
     }
 
     @Test fun `projects share model and preferred language but keep preview language source local`() {

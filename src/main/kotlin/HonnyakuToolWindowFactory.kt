@@ -157,6 +157,11 @@ class HonnyakuTranslationPanel(
     private var activeLanguage: String? = null
     private var syncingScroll = false
     private var previewScrolledManually = false
+    private var markdownAnchor: Pair<com.intellij.openapi.editor.Document, Int>? = null
+    private val markdownScroll = project.getService(MarkdownPreviewScroll::class.java)
+    private val markdownTimer = Timer(200) {
+        if (isShowing) markdownScroll?.update(::onMarkdownScroll) else markdownScroll?.detach()
+    }
     private var clearingCache = false
     private val languageControls = TranslationLanguageControls(modelSettings, { refreshSelectedFile() }, {
         com.intellij.openapi.options.ShowSettingsUtil.getInstance().showSettingsDialog(project, HonnyakuConfigurable::class.java)
@@ -204,7 +209,7 @@ class HonnyakuTranslationPanel(
         ApplicationManager.getApplication().messageBus.connect(this)
             .subscribe(PreferredLanguageListener.TOPIC, PreferredLanguageListener { refreshSelectedFile() })
         project.service<TranslationSessionController>().registerPreviewViewport(this) {
-            if (disposed || !isShowing || (!previewScrolledManually &&
+            if (disposed || !isShowing || (!previewScrolledManually && markdownAnchor?.first !== sourceDocument &&
                     project.service<TranslationSources>().current?.isResponse != true)) null else {
                 visiblePreview()
             }
@@ -215,6 +220,7 @@ class HonnyakuTranslationPanel(
             isSyncing = { syncingScroll },
             onPreviewScroll = {
                 previewScrolledManually = true
+                markdownAnchor = null
                 project.service<TranslationSessionController>().queueVisibleTranslation()
             },
             onSourceScroll = ::syncWithEditor,
@@ -256,11 +262,14 @@ class HonnyakuTranslationPanel(
                 }
             }
         }
+        if (markdownScroll != null) markdownTimer.start()
         refreshSelectedFile()
     }
 
     override fun dispose() {
         disposed = true
+        markdownTimer.stop()
+        markdownScroll?.detach()
         unsubscribe()
         sourceDocument = null
         loadingDecoration.dispose()
@@ -349,6 +358,7 @@ class HonnyakuTranslationPanel(
             ?: file?.let { FileDocumentManager.getInstance().getDocument(it) }
         if (uri != displayedUri) {
             previewScrolledManually = false
+            if (markdownAnchor?.first !== sourceDocument) markdownAnchor = null
             displayedUri = uri
             if (file != null) {
                 (viewer as EditorEx).highlighter = EditorHighlighterFactory.getInstance()
@@ -448,7 +458,12 @@ class HonnyakuTranslationPanel(
             translationErrorDetails.isNotBlank() -> "Click to copy error details"
             else -> null
         }
-        if (editor != null && !previewScrolledManually) syncWithEditor(editor)
+        if (editor != null && editor.component.isShowing) markdownAnchor = null
+        if (!previewScrolledManually) {
+            val anchor = markdownAnchor?.takeIf { it.first === sourceDocument }?.second
+            if (anchor != null) scrollToMarkdownOffset(anchor)
+            else if (editor != null && editor.component.isShowing) syncWithEditor(editor)
+        }
         if (matchingSource?.isResponse == true && (previewTextChanged || !previewScrolledManually)) {
             previewScrolledManually = false
             syncWithResponse()
@@ -490,8 +505,41 @@ class HonnyakuTranslationPanel(
         project.service<TranslationSessionController>().queueVisibleTranslation()
     }
 
+    private fun onMarkdownScroll(editor: Editor, offset: Int) {
+        ApplicationManager.getApplication().invokeLater {
+            if (disposed || project.isDisposed || !isShowing || editor.isDisposed || editor.component.isShowing) return@invokeLater
+            WriteIntentReadAction.run {
+                val source = project.service<TranslationSources>().current
+                if (source?.editor !== editor) return@run
+                previewScrolledManually = false
+                markdownAnchor = source.document to offset
+                if (source.document !== sourceDocument) {
+                    viewModel.selectedUri = source.uri
+                    refreshSelectedFile()
+                } else {
+                    scrollToMarkdownOffset(offset)
+                }
+                project.service<TranslationSessionController>().queueVisibleTranslation()
+            }
+        }
+    }
+
+    private fun scrollToMarkdownOffset(offset: Int) {
+        val source = sourceDocument ?: return
+        val target = projection.displayOffset(offset.coerceIn(0, source.textLength))
+        syncingScroll = true
+        viewer.scrollingModel.disableAnimation()
+        try {
+            viewer.settings.additionalLinesCount = viewer.scrollingModel.visibleArea.height / viewer.lineHeight.coerceAtLeast(1) + 1
+            viewer.scrollingModel.scrollVertically(viewer.offsetToXY(target.coerceIn(0, viewer.document.textLength)).y)
+        } finally {
+            viewer.scrollingModel.enableAnimation()
+            syncingScroll = false
+        }
+    }
+
     private fun syncWithEditor(editor: Editor) {
-        if (disposed || project.isDisposed || editor.isDisposed || !isShowing) return
+        if (disposed || project.isDisposed || editor.isDisposed || !isShowing || !editor.component.isShowing) return
         if (!ApplicationManager.getApplication().isReadAccessAllowed) {
             ApplicationManager.getApplication().invokeLater {
                 WriteIntentReadAction.run { syncWithEditor(editor) }
@@ -500,6 +548,7 @@ class HonnyakuTranslationPanel(
         }
         val source = project.service<TranslationSources>().current ?: return
         if (editor !== source.editor) return
+        markdownAnchor = null
         previewScrolledManually = false
         if (source.document !== sourceDocument) {
             // A scroll can arrive after the editor selection changes and before the preview refreshes.

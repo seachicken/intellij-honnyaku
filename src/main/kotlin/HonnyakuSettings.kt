@@ -27,37 +27,60 @@ fun interface PreferredLanguageListener {
 }
 
 @Service(Service.Level.APP)
-@State(name = "HonnyakuPreferences", storages = [Storage("honnyaku.xml")])
-class HonnyakuPreferences : PersistentStateComponent<HonnyakuPreferences.SettingsState> {
+class HonnyakuPreferences {
+    internal var shared = SharedTranslationConfig.default()
     data class SettingsState(
         var model: String = "",
         var preferredLanguage: String = "ja",
+        var targetLanguage: String = "Auto",
     )
-    private var settingsState = SettingsState()
-    override fun getState(): SettingsState = settingsState
-    override fun loadState(state: SettingsState) { settingsState = state.copy(model = state.model.trim()) }
+    private val settingsState = SettingsState()
+    val state: SettingsState
+        get() = settingsState.also(shared::readInto)
+
+    internal fun updateShared(key: String, value: String) = shared.update(key, value)
 
     fun updatePreferredLanguage(language: String) {
-        if (settingsState.preferredLanguage == language) return
+        if (state.preferredLanguage == language) return
         settingsState.preferredLanguage = language
+        updateShared("preferredLanguage", language)
+        notifyLanguageChanged()
+    }
+
+    fun updateDefaultTargetLanguage(language: String) {
+        if (state.targetLanguage == language) return
+        settingsState.targetLanguage = language
+        updateShared("targetLanguage", language)
+        notifyLanguageChanged()
+    }
+
+    private fun notifyLanguageChanged() {
         ApplicationManager.getApplication().messageBus.syncPublisher(PreferredLanguageListener.TOPIC)
             .preferredLanguageChanged()
     }
-
 }
 
 /** Combines IDE-wide preferences with the current project's language choices. */
 class TranslationPreferences(
     private val global: HonnyakuPreferences.SettingsState,
     private val local: HonnyakuSettings.SettingsState,
+    private val onGlobalChange: (String, String) -> Unit = { _, _ -> },
     private val sourceUri: () -> String? = { null },
 ) {
     var model: String
         get() = global.model
-        set(value) { global.model = value }
+        set(value) {
+            if (global.model == value) return
+            global.model = value
+            onGlobalChange("model", value)
+        }
     var preferredLanguage: String
         get() = global.preferredLanguage.takeIf { languageOption(it) != null } ?: "ja"
-        set(value) { global.preferredLanguage = value }
+        set(value) {
+            if (global.preferredLanguage == value) return
+            global.preferredLanguage = value
+            onGlobalChange("preferredLanguage", value)
+        }
     var targetLanguage: String
         get() = targetLanguage(sourceUri())
         set(value) {
@@ -68,12 +91,10 @@ class TranslationPreferences(
 
     internal fun targetLanguage(uri: String?): String =
         uri?.let { local.targetLanguages[translationSourceKey(it)] }
-            ?.takeIf(::isTargetLanguage)
-            ?: local.defaultTargetLanguage.takeIf(::isTargetLanguage)
+            ?.takeIf(::isSharedTarget)
+            ?: local.defaultTargetLanguage.takeIf(::isSharedTarget)
+            ?: global.targetLanguage.takeIf(::isSharedTarget)
             ?: "Auto"
-
-    private fun isTargetLanguage(value: String): Boolean =
-        value == "Auto" || value == "Preferred" || languageOption(value) != null
 
     internal fun hasSource(): Boolean = sourceUri() != null
 
@@ -87,7 +108,7 @@ class HonnyakuSettings(private val project: Project) : PersistentStateComponent<
         var targetLanguages: Map<String, String> = emptyMap(),
         var translationInstructions: Map<String, String> = emptyMap(),
     ) {
-        var defaultTargetLanguage: String = "Auto"
+        var defaultTargetLanguage: String = ""
     }
     private var settingsState = SettingsState()
     override fun getState(): SettingsState = settingsState
@@ -97,7 +118,10 @@ class HonnyakuSettings(private val project: Project) : PersistentStateComponent<
     }
 
     val preferences: TranslationPreferences
-        get() = TranslationPreferences(service<HonnyakuPreferences>().state, settingsState, ::selectedFileUri)
+        get() {
+            val global = service<HonnyakuPreferences>()
+            return TranslationPreferences(global.state, settingsState, global::updateShared, ::selectedFileUri)
+        }
 
     internal fun instructions(uri: String): String =
         settingsState.translationInstructions[translationSourceKey(uri)].orEmpty()

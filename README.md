@@ -16,5 +16,5 @@ The plugin uses the IntelliJ Platform built-in LSP API and bundles [Honnyaku](ht
 ## Requirements
 
 - IntelliJ-based IDE 2026.1 or later.
-- Codex CLI installed on the IDE process's PATH and authenticated.
+- Codex CLI 0.180.0 or later installed on the IDE process's PATH and authenticated.
 <!-- Plugin description end -->

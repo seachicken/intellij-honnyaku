@@ -23,6 +23,7 @@ dependencies {
         testFramework(TestFrameworkType.Platform)
         testBundledPlugin("org.jetbrains.plugins.yaml")
         bundledPlugin("org.jetbrains.plugins.textmate")
+        bundledPlugin("org.intellij.plugins.markdown")
 
         // Add plugin dependencies for compilation here, for example:
         // bundledPlugin("com.intellij.java")

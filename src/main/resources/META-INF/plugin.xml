@@ -11,9 +11,11 @@
     <vendor url="https://github.com/seachicken">seito.tanaka</vendor>
 
     <change-notes><![CDATA[
-        <h2>Honnyaku 0.6.7</h2>
+        <h2>Honnyaku 0.7.0</h2>
         <ul>
-            <li>Fix translation failures when the translated block has a different number of lines from the source.</li>
+            <li>Share the model, preferred language, and default translation target with Honnyaku's terminal UI.</li>
+            <li>Synchronize translations with the Markdown preview scroll position.</li>
+            <li>Bundle Honnyaku 0.7.0 with isolated translation workers. Requires Codex CLI 0.180.0 or later.</li>
         </ul>
     ]]></change-notes>
 
@@ -22,6 +24,8 @@
     <depends>com.intellij.modules.platform</depends>
     <depends>com.intellij.modules.lsp</depends>
     <depends optional="true" config-file="honnyaku-textmate.xml">org.jetbrains.plugins.textmate</depends>
+
+    <depends optional="true" config-file="honnyaku-markdown.xml">org.intellij.plugins.markdown</depends>
 
     <extensionPoints>
         <extensionPoint name="commentRangeProvider" interface="honnyaku.CommentRangeProvider" dynamic="true"/>

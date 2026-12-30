@@ -122,7 +122,7 @@ internal class HonnyakuServerDescriptor(project: Project) : ProjectWideLspServer
         if (!SystemInfo.isWindows && !Files.isExecutable(executable)) {
             check(executable.toFile().setExecutable(true)) { "Cannot make Honnyaku executable: $executable" }
         }
-        return GeneralCommandLine(executable.toString()).withWorkDirectory(project.basePath)
+        return GeneralCommandLine(executable.toString()).withParameters("--server").withWorkDirectory(project.basePath)
     }
 
     override fun createLsp4jClient(handler: LspServerNotificationsHandler): Lsp4jClient =

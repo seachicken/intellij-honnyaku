@@ -1,0 +1,8 @@
+<idea-plugin>
+    <extensions defaultExtensionNs="com.intellij">
+        <projectService serviceInterface="honnyaku.MarkdownPreviewScroll" serviceImplementation="honnyaku.MarkdownPreviewScrollImpl"/>
+    </extensions>
+    <extensions defaultExtensionNs="org.intellij.markdown">
+        <browserPreviewExtensionProvider implementation="honnyaku.MarkdownPreviewScrollProvider"/>
+    </extensions>
+</idea-plugin>
