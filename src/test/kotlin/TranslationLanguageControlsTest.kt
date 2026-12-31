@@ -41,10 +41,12 @@ class TranslationLanguageControlsTest : BasePlatformTestCase() {
         val controls = TranslationLanguageControls(settings, {}, {})
         val target = controls.actions.first() as ComboBoxAction
         assertTrue(target.isSmallVariant)
-        controls.updateTarget("ja")
         val automatic = event(target)
         target.update(automatic)
-        assertEquals("Auto (JA)", automatic.presentation.text)
+        assertEquals("Auto", automatic.presentation.text)
+        controls.updateAutomaticTarget("en")
+        target.update(automatic)
+        assertEquals("Auto (EN)", automatic.presentation.text)
 
         settings.targetLanguage = "fr"
         val explicit = event(target)

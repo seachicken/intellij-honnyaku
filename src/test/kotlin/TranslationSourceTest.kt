@@ -46,7 +46,7 @@ class TranslationSourceTest : BasePlatformTestCase() {
         assertTrue(DiffExtension.EP_NAME.extensionList.any { it is TranslationDiffExtension })
     }
 
-    fun testResponsesDefaultToTheReadingLanguageWhileFilesRetainWritingAuto() {
+    fun testResponsesAndFilesShareAutomaticLanguageSelection() {
         val text = "This is the translated response."
         val response = TranslationSource(
             editor = null,
@@ -55,18 +55,21 @@ class TranslationSourceTest : BasePlatformTestCase() {
             uri = "honnyaku-air:///codex/test.txt",
             snapshotVersion = 1,
         )
-        val preferences = TranslationPreferences(HonnyakuPreferences.SettingsState(), HonnyakuSettings.SettingsState()) { response.uri }
-        assertEquals("ja", preferences.previewLanguage(response))
-        preferences.preferredLanguage = "fr"
-        assertEquals("fr", preferences.previewLanguage(response))
-        preferences.targetLanguage = "en"
-        assertEquals("en", preferences.previewLanguage(response))
-        preferences.targetLanguage = "Auto"
-        preferences.preferredLanguage = "ja"
+        var selectedUri = response.uri
+        val preferences = TranslationPreferences(HonnyakuPreferences.SettingsState(), HonnyakuSettings.SettingsState()) { selectedUri }
+        assertEquals("auto:ja", preferences.resolvedTarget(response.uri))
         val file = myFixture.addFileToProject("source.txt", "日本語で文章を書く").virtualFile
         myFixture.configureFromExistingVirtualFile(file)
         val source = requireNotNull(realTranslationSource(project, myFixture.editor))
-        assertEquals("en", preferences.previewLanguage(source))
+        assertEquals("auto:ja", preferences.resolvedTarget(source.uri))
+        preferences.preferredLanguage = "fr"
+        assertEquals("auto:fr", preferences.resolvedTarget(response.uri))
+        assertEquals("auto:fr", preferences.resolvedTarget(source.uri))
+        preferences.targetLanguage = "en"
+        selectedUri = source.uri
+        preferences.targetLanguage = "Auto"
+        assertEquals("en", preferences.resolvedTarget(response.uri))
+        assertEquals("auto:fr", preferences.resolvedTarget())
     }
 
     fun testSideBySideUsesWorkingCopyAndEditsShareItsDocument() {

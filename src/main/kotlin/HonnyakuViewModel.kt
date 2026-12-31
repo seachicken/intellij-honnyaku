@@ -137,7 +137,7 @@ class HonnyakuViewModel(
             val previous = translation(update.uri)
             translations[key(update.uri)] = update
             if (previous?.partial == true || previous?.translations != update.translations || previous.targetLanguage != update.targetLanguage ||
-                previous.instructionKey != update.instructionKey) {
+                previous.instructionKey != update.instructionKey || previous.resolvedTargetLanguage != update.resolvedTargetLanguage) {
                 history.add(update)
                 saveHistory(history.toList())
             }

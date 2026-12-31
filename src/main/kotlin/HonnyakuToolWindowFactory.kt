@@ -154,7 +154,7 @@ class HonnyakuTranslationPanel(
     private var displayedUri: String? = null
     private var disposed = false
     private var refreshPending = false
-    private var activeLanguage: String? = null
+    private var activeTarget: String? = null
     private var syncingScroll = false
     private var previewScrolledManually = false
     private var markdownAnchor: Pair<com.intellij.openapi.editor.Document, Int>? = null
@@ -167,11 +167,11 @@ class HonnyakuTranslationPanel(
         com.intellij.openapi.options.ShowSettingsUtil.getInstance().showSettingsDialog(project, HonnyakuConfigurable::class.java)
     }, onInstructions = ::showInstructions, onClearCache = {
         val uri = displayedUri
-        val language = activeLanguage
-        if (uri != null && language != null && !clearingCache) {
+        val target = activeTarget
+        if (uri != null && target != null && !clearingCache) {
             clearingCache = true
             refreshSelectedFile()
-            project.service<TranslationSessionController>().clearTranslationCache(uri, language) {
+            project.service<TranslationSessionController>().clearTranslationCache(uri, target) {
                 clearingCache = false
                 refreshSelectedFile()
             }
@@ -381,12 +381,10 @@ class HonnyakuTranslationPanel(
             viewer.settings.isRightMarginShown = false
             viewer.settings.isFoldingOutlineShown = false
         }
-        val language = matchingSource?.let { modelSettings.previewLanguage(it) }
-            ?: modelSettings.previewLanguage(sourceDocument?.text.orEmpty())
-        val previousLanguage = activeLanguage
-        activeLanguage = language
-        languageControls.updateTarget(language)
-        if (previousLanguage != null && previousLanguage != language) {
+        val target = modelSettings.resolvedTarget()
+        val previousTarget = activeTarget
+        activeTarget = target
+        if (previousTarget != null && previousTarget != target) {
             viewModel.resetRuntimeState()
             restartServer()
         }
@@ -394,8 +392,13 @@ class HonnyakuTranslationPanel(
         val instructionsKey = instructionKey(instructions)
         languageControls.updateInstructions(matchingSource != null && sourceDocument?.textLength?.let { it > 0 } == true,
             instructions.isNotEmpty())
-        projection = translationDocument(sourceDocument?.text.orEmpty(), viewModel.previewTranslations(uri).filter {
-            it.targetLanguage == language && it.instructionKey == instructionsKey
+        val matchingTranslations = viewModel.previewTranslations(uri).filter {
+            it.targetLanguage == target && it.instructionKey == instructionsKey
+        }
+        val resolvedTarget = matchingTranslations.lastOrNull { it.resolvedTargetLanguage != null }?.resolvedTargetLanguage
+        languageControls.updateAutomaticTarget(resolvedTarget)
+        projection = translationDocument(sourceDocument?.text.orEmpty(), matchingTranslations.filter {
+            it.resolvedTargetLanguage == resolvedTarget
         })
         val previewTextChanged = viewer.document.text != projection.text
         updateViewerText(projection.text)
@@ -405,7 +408,7 @@ class HonnyakuTranslationPanel(
         })
         val pending = viewModel.pendingCount(uri)
         val blockErrors = viewModel.translation(uri)
-            ?.takeIf { it.targetLanguage == language && it.instructionKey == instructionsKey }
+            ?.takeIf { it.targetLanguage == target && it.instructionKey == instructionsKey }
             ?.translations.orEmpty().mapNotNull { it.error?.takeIf(String::isNotBlank) }
         val requestError = viewModel.requestFailure(uri)
         val airReadError = if (matchingSource?.isResponse == true)
@@ -415,9 +418,9 @@ class HonnyakuTranslationPanel(
         val noCompatibleModels = viewModel.modelCatalog?.let { catalog ->
             catalog.error == null && catalog.models.none { it.supportsLow() }
         } == true
-        languageControls.updateCacheAction(language, !clearingCache && pending == 0 && source.isNotEmpty() &&
+        languageControls.updateCacheAction(target, !clearingCache && pending == 0 && source.isNotEmpty() &&
             (requestError != null || blockErrors.isNotEmpty() || catalogError != null ||
-                viewModel.history(uri).any { it.targetLanguage == language }))
+                viewModel.history(uri).any { it.targetLanguage == target }))
         val waitingForResponse = matchingSource?.isResponse == true && sourceDocument?.textLength == 0
         val runningServer = if (waitingForResponse || instructions.isNotEmpty()) {
             LspServerManager.getInstance(project).getServersForProvider(LanguageServerProvider::class.java)
@@ -634,32 +637,6 @@ internal val translationLanguages = translationLanguageOptions.map { it.code }.t
 internal fun languageOption(value: String?) = translationLanguageOptions.find { it.code == value }
 internal fun languageLabel(value: String?) = languageOption(value)?.label ?: value.orEmpty()
 
-/** Script detection deliberately falls back to English for ambiguous Latin text. */
-internal fun automaticTargetLanguage(source: String, preferred: String): String {
-    val scripts = source.codePoints().toArray().map { Character.UnicodeScript.of(it) }
-    val candidates = listOf(
-        "ja" to scripts.count { it == Character.UnicodeScript.HIRAGANA || it == Character.UnicodeScript.KATAKANA },
-        "ko" to scripts.count { it == Character.UnicodeScript.HANGUL },
-        "zh-Hans" to scripts.count { it == Character.UnicodeScript.HAN },
-        "ru" to scripts.count { it == Character.UnicodeScript.CYRILLIC },
-        "ar" to scripts.count { it == Character.UnicodeScript.ARABIC },
-    )
-    // Kanji in Japanese should not turn a Japanese author's document into a Chinese target.
-    val japanese = candidates.first().second > 0
-    return candidates.filter { it.first != preferred && it.second > 0 && !(japanese && it.first == "zh-Hans") }
-        .maxByOrNull { it.second }?.first ?: "en"
-}
-
-internal fun TranslationPreferences.resolvedTarget(source: String, targetLanguage: String = this.targetLanguage): String =
-    when (targetLanguage) {
-        "Auto" -> automaticTargetLanguage(source, preferredLanguage)
-        "Preferred" -> preferredLanguage
-        else -> targetLanguage
-    }
-
-internal fun TranslationPreferences.previewLanguage(source: String): String =
-    resolvedTarget(source)
-
 /** Native title-bar actions keep translation controls outside the document viewport. */
 internal class TranslationLanguageControls(
     private val settings: TranslationPreferences,
@@ -668,9 +645,9 @@ internal class TranslationLanguageControls(
     onClearCache: () -> Unit = {},
     onInstructions: () -> Unit = {},
 ) {
-    private var automaticLanguage = "en"
     private var canClearCache = false
     private var cacheLanguage = ""
+    private var automaticTarget: String? = null
     private var canSetInstructions = false
     private var hasInstructions = false
     private val target = object : com.intellij.openapi.actionSystem.ex.ComboBoxAction(), DumbAware {
@@ -742,23 +719,23 @@ internal class TranslationLanguageControls(
     )
 
     private fun targetLabel(language: String?, compact: Boolean): String = when (language) {
-        "Auto" -> "Auto (${languageOption(automaticLanguage)?.displayCode ?: automaticLanguage})"
+        "Auto" -> languageOption(automaticTarget)?.displayCode?.let { "Auto ($it)" } ?: "Auto"
         "Preferred" -> "Preferred (${languageOption(settings.preferredLanguage)?.displayCode})"
         else -> if (compact) languageOption(language)?.displayCode ?: language.orEmpty() else languageLabel(language)
     }
 
-    fun updateCacheAction(language: String, enabled: Boolean) {
+    fun updateAutomaticTarget(target: String?) {
+        automaticTarget = target
+    }
+
+    fun updateCacheAction(target: String, enabled: Boolean) {
         canClearCache = enabled
-        cacheLanguage = language
+        cacheLanguage = if (isAutomaticTarget(target)) "Auto" else target
     }
 
     fun updateInstructions(enabled: Boolean, active: Boolean) {
         canSetInstructions = enabled
         hasInstructions = active
-    }
-
-    fun updateTarget(language: String) {
-        if (settings.targetLanguage == "Auto") automaticLanguage = language
     }
 }
 
@@ -965,8 +942,10 @@ internal class TokenUsageLabel : JBLabel() {
                 .withZone(java.time.ZoneId.systemDefault())
             val rows = snapshot.sortedByDescending { it.startedAt }.map { session ->
                 val usage = session.usage
+                val target = if (isAutomaticTarget(session.targetLanguage)) "Auto"
+                    else languageOption(session.targetLanguage)?.displayCode ?: "—"
                 arrayOf<Any>(dateFormat.format(java.time.Instant.ofEpochMilli(session.startedAt)),
-                    languageOption(session.targetLanguage)?.displayCode ?: "—",
+                    target,
                     session.model.ifBlank { "Default" },
                     usage.inputTokens, usage.cachedInputTokens, usage.outputTokens, usage.totalTokens)
             }

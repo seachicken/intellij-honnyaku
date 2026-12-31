@@ -60,6 +60,11 @@ class HonnyakuPreferences {
     }
 }
 
+private const val AUTO_TARGET_PREFIX = "auto:"
+
+internal fun isAutomaticTarget(value: String?): Boolean =
+    value?.startsWith(AUTO_TARGET_PREFIX) == true && languageOption(value.removePrefix(AUTO_TARGET_PREFIX)) != null
+
 /** Combines IDE-wide preferences with the current project's language choices. */
 class TranslationPreferences(
     private val global: HonnyakuPreferences.SettingsState,
@@ -96,8 +101,14 @@ class TranslationPreferences(
             ?: global.targetLanguage.takeIf(::isSharedTarget)
             ?: "Auto"
 
-    internal fun hasSource(): Boolean = sourceUri() != null
+    internal fun resolvedTarget(uri: String? = sourceUri()): String =
+        when (val target = targetLanguage(uri)) {
+            "Auto" -> AUTO_TARGET_PREFIX + preferredLanguage
+            "Preferred" -> preferredLanguage
+            else -> target
+        }
 
+    internal fun hasSource(): Boolean = sourceUri() != null
 }
 
 /** Project session state and project-specific language choices. */
@@ -201,7 +212,11 @@ class CachedTranslations : PersistentStateComponent<CachedTranslations.CacheStat
 
     fun read(): List<TranslationUpdate> = runCatching {
         gson.fromJson(cacheState.results, Array<TranslationUpdate>::class.java)
-            ?.filter { languageOption(it.targetLanguage) != null }.orEmpty()
+            ?.filter { update ->
+                languageOption(update.targetLanguage) != null ||
+                    (isAutomaticTarget(update.targetLanguage) && (update.resolvedTargetLanguage == "en" ||
+                        update.resolvedTargetLanguage == update.targetLanguage.removePrefix(AUTO_TARGET_PREFIX)))
+            }.orEmpty()
     }.getOrDefault(emptyList())
 
     private companion object {

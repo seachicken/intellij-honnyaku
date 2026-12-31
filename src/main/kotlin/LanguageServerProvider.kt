@@ -66,7 +66,7 @@ internal class HonnyakuServerDescriptor(project: Project) : ProjectWideLspServer
         return translationInitializationOptions(
             preferences.model,
             project.service<CachedTranslations>().read().filter(settings::matchesInstructions),
-            preferences.previewLanguage(project.service<TranslationSources>().current),
+            preferences.resolvedTarget(),
         )
     }
 
@@ -167,6 +167,8 @@ data class ClearTranslationCacheParams(val uri: String, val targetLanguage: Stri
 
 internal fun supportsCacheDeletion(experimental: Any?): Boolean = supportsCapability(experimental, "honnyakuCacheDeletion")
 
+internal fun supportsAutomaticTarget(experimental: Any?): Boolean = supportsCapability(experimental, "honnyakuAutomaticTarget")
+
 internal fun supportsCapability(experimental: Any?, name: String): Boolean = when (experimental) {
     is Map<*, *> -> experimental[name] == true
     is JsonObject -> experimental.get(name)?.let {
@@ -225,8 +227,7 @@ class HonnyakuLanguageClient(
                 val viewModel = project.service<HonnyakuSettings>().viewModel
                 viewModel.resetRuntimeState()
                 val settings = project.service<HonnyakuSettings>().preferences
-                val source = project.service<TranslationSources>().current
-                viewModel.beginUsageSession(usageSessionId, settings.model, settings.previewLanguage(source))
+                viewModel.beginUsageSession(usageSessionId, settings.model, settings.resolvedTarget())
             }
         }
     }
@@ -276,6 +277,7 @@ data class TranslationUpdate(
     val restored: Boolean = false,
     val partial: Boolean = false,
     val instructionKey: String? = null,
+    val resolvedTargetLanguage: String? = null,
 )
 
 data class ParagraphTranslation(val sourceText: String, val text: String?, val error: String?, val range: Range? = null)

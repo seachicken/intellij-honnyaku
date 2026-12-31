@@ -195,7 +195,16 @@ class TranslationSessionController(private val project: Project) : Disposable {
         val source = project.service<TranslationSources>().current ?: return
         val editor = source.editor
         val document = source.document
-        val instructions = project.service<HonnyakuSettings>().instructions(source.uri).takeIf { it.isNotEmpty() }
+        val settings = project.service<HonnyakuSettings>()
+        if (settings.preferences.targetLanguage(source.uri) == "Auto" &&
+            !supportsAutomaticTarget(server.initializeResult?.capabilities?.experimental)) {
+            val message = "Update the Honnyaku server to use Auto translation."
+            if (settings.viewModel.requestFailure(source.uri) != message) {
+                settings.viewModel.finishTranslationRequest(source.uri, source.snapshotVersion ?: server.getDocumentVersion(document), message)
+            }
+            return
+        }
+        val instructions = settings.instructions(source.uri).takeIf { it.isNotEmpty() }
         if (instructions != null &&
             !supportsCapability(server.initializeResult?.capabilities?.experimental, "honnyakuTranslationInstructions")) return
         val instructed = pendingInstructionRequest?.takeIf {

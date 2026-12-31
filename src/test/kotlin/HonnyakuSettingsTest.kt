@@ -39,7 +39,7 @@ class HonnyakuSettingsTest {
         val project = HonnyakuSettings.SettingsState()
         val view = TranslationPreferences(preferences.state, project) { sourceUri }
         assertEquals("Preferred", view.targetLanguage)
-        assertEquals("fr", view.previewLanguage("English text"))
+        assertEquals("fr", view.resolvedTarget())
         view.targetLanguage = "ja"
         assertEquals("ja", view.targetLanguage)
         assertEquals("Preferred", preferences.state.targetLanguage)
@@ -84,27 +84,27 @@ class HonnyakuSettingsTest {
         assertEquals("fr", restored.defaultTargetLanguage)
     }
 
-    @Test fun `preview resolves auto and respects an explicit language`() {
+    @Test fun `target policy supports auto and explicit languages`() {
         val preferences = TranslationPreferences(
             HonnyakuPreferences.SettingsState(preferredLanguage = "en"),
             HonnyakuSettings.SettingsState(),
         ) { sourceUri }
         preferences.targetLanguage = "Auto"
-        assertEquals(automaticTargetLanguage("日本語です", "en"), preferences.previewLanguage("日本語です"))
+        assertEquals("auto:en", preferences.resolvedTarget())
         preferences.targetLanguage = "fr"
-        assertEquals("fr", preferences.previewLanguage("日本語です"))
+        assertEquals("fr", preferences.resolvedTarget())
     }
 
-    @Test fun `preferred follows reading language while auto supports writing`() {
+    @Test fun `preferred fixes the target while auto carries the preferred language`() {
         val global = HonnyakuPreferences.SettingsState(preferredLanguage = "ja")
         val preferences = TranslationPreferences(global, HonnyakuSettings.SettingsState()) { sourceUri }
         preferences.targetLanguage = "Preferred"
-        assertEquals("ja", preferences.previewLanguage("English text"))
-        global.preferredLanguage = "fr"
-        assertEquals("fr", preferences.previewLanguage("English text"))
-        preferences.preferredLanguage = "ja"
+        assertEquals("ja", preferences.resolvedTarget())
         preferences.targetLanguage = "Auto"
-        assertEquals("en", preferences.previewLanguage("日本語で書く"))
+        assertEquals("auto:ja", preferences.resolvedTarget())
+        preferences.preferredLanguage = "fr"
+        assertEquals("auto:fr", preferences.resolvedTarget())
+        assertEquals("auto:fr", translationInitializationOptions("model", emptyList(), preferences.resolvedTarget())["targetLanguage"])
     }
 
     @Test fun `unsupported language preferences fall back to defaults`() {
@@ -118,25 +118,26 @@ class HonnyakuSettingsTest {
         }
     }
 
-    @Test fun `traditional Chinese target reaches server and preview`() {
+    @Test fun `traditional Chinese target reaches server`() {
         val preferences = TranslationPreferences(
             HonnyakuPreferences.SettingsState(), HonnyakuSettings.SettingsState(),
         ) { sourceUri }
         preferences.targetLanguage = "zh-Hant"
-        val language = preferences.resolvedTarget("source")
+        val language = preferences.resolvedTarget()
         assertEquals("zh-Hant",
             translationInitializationOptions("model", emptyList(), language)["targetLanguage"])
         assertEquals("zh-Hant", languageOption(language)?.code)
         assertEquals("繁體中文 (ZH-HANT)", languageLabel(language))
-        assertEquals(language, preferences.previewLanguage("source"))
     }
 
     @Test fun `unsupported cached languages are ignored while supported results remain`() {
         val storage = CachedTranslations()
         val valid = result()
-        storage.save(listOf(valid.copy(targetLanguage = "Chinese"), valid,
-            valid.copy(targetLanguage = "unsupported")))
-        assertEquals(listOf(valid), storage.read())
+        val auto = valid.copy(targetLanguage = "auto:ja", resolvedTargetLanguage = "en")
+        storage.save(listOf(valid.copy(targetLanguage = "Chinese"), valid, auto,
+            valid.copy(targetLanguage = "unsupported"), valid.copy(targetLanguage = "auto:unsupported"),
+            valid.copy(targetLanguage = "auto:ja"), auto.copy(resolvedTargetLanguage = "fr")))
+        assertEquals(listOf(valid, auto), storage.read())
     }
 
     private val uri = "file:///a.md"

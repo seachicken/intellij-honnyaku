@@ -12,6 +12,12 @@ import java.util.concurrent.TimeUnit
 import org.junit.Test
 
 class LanguageServerProviderTest {
+    @Test fun `automatic target support is explicit`() {
+        assertTrue(supportsAutomaticTarget(mapOf("honnyakuAutomaticTarget" to true)))
+        assertTrue(supportsAutomaticTarget(JsonParser.parseString("{\"honnyakuAutomaticTarget\":true}")))
+        assertFalse(supportsAutomaticTarget(emptyMap<String, Boolean>()))
+    }
+
     @Test fun `range scope distinguishes omitted empty and explicit ranges on the wire`() {
         val gson = com.google.gson.Gson()
         val params = VisibleTranslationParams(VisibleTranslationDocument("file:///a.kt", 1, "code // hello"), 0, 1)
